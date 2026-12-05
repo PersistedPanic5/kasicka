@@ -6,7 +6,8 @@ import { useLanguage } from '@/lib/language-context';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { FILE_ACCEPT, insertDebtFiles, openStoredFile, uploadReceipt, type DebtFileRow, type StagedFile } from '@/lib/debt-bill';
-import type { DebtOffset } from '@/types/database';
+import { emptySplitItem, itemsSum, validSplitItems, type SplitItem, type SplitPerson } from '@/lib/split-people';
+import type { DebtItem, DebtOffset } from '@/types/database';
 
 /** Per-person choice when someone already has an open debt (or several are selected). */
 export type MergeKind = 'merge' | 'bill' | 'separate';
@@ -88,31 +89,119 @@ export function DetailsFields({
   onDetails,
   files,
   onFiles,
+  hideText,
 }: {
   details: string;
   onDetails: (v: string) => void;
   files?: StagedFile[];
   onFiles?: (f: StagedFile[]) => void;
+  /** only the attachments (the text goes per person) */
+  hideText?: boolean;
 }) {
   const { tokens } = useTheme();
   const { t } = useLanguage();
   return (
     <View style={{ gap: 8 }}>
-      <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12 }}>{t('bill.detailsLabel')}</Text>
-      <TextInput
-        value={details}
-        onChangeText={onDetails}
-        multiline
-        placeholder={t('bill.detailsPlaceholder')}
-        placeholderTextColor={tokens.textMuted}
-        style={[s.area, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }]}
-      />
+      {!hideText && (
+        <>
+          <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12 }}>{t('bill.detailsLabel')}</Text>
+          <TextInput
+            value={details}
+            onChangeText={onDetails}
+            multiline
+            placeholder={t('bill.detailsPlaceholder')}
+            placeholderTextColor={tokens.textMuted}
+            style={[s.area, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }]}
+          />
+        </>
+      )}
       {files && onFiles && (
         <>
           <FileChips files={files} onRemove={(i) => onFiles(files.filter((_, j) => j !== i))} />
           <AttachButton onFiles={(f) => onFiles([...files, ...f])} />
         </>
       )}
+    </View>
+  );
+}
+
+/** True when the person's amount comes from priced lines (so the amount box is read-only). */
+export const hasLines = (p: SplitPerson) => validSplitItems(p.items).length > 0;
+
+/**
+ * Under each person of a split: a free-text box ("milk, bread, eggs" next to one typed
+ * amount) and/or priced lines (amount = their sum). Both end up on that person's link.
+ */
+export function PersonExtras({ person, onChange }: { person: SplitPerson; onChange: (patch: Partial<SplitPerson>) => void }) {
+  const { tokens } = useTheme();
+  const { t } = useLanguage();
+  const setItems = (items: SplitItem[]) =>
+    onChange(validSplitItems(items).length ? { items, amount: itemsSum(items) } : { items });
+  const edit = (id: string, f: Partial<SplitItem>) => setItems(person.items.map((i) => (i.id === id ? { ...i, ...f } : i)));
+  const field = [s.input, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }];
+  return (
+    <View style={{ gap: 6, marginBottom: 6 }}>
+      <TextInput
+        value={person.details}
+        onChangeText={(details) => onChange({ details })}
+        multiline
+        placeholder={t('bill.personDetailsPlaceholder')}
+        placeholderTextColor={tokens.textMuted}
+        style={[s.areaSmall, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }]}
+      />
+      {person.items.map((i) => (
+        <View key={i.id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <TextInput
+            value={i.title}
+            onChangeText={(title) => edit(i.id, { title })}
+            placeholder={t('bill.itemTitle')}
+            placeholderTextColor={tokens.textMuted}
+            style={[...field, { flex: 2, minWidth: 0 }]}
+          />
+          <TextInput
+            value={i.amount}
+            onChangeText={(amount) => edit(i.id, { amount })}
+            keyboardType="numeric"
+            placeholder={t('bill.itemPrice')}
+            placeholderTextColor={tokens.textMuted}
+            style={[...field, { flex: 1, minWidth: 0 }]}
+          />
+          <Pressable onPress={() => setItems(person.items.filter((x) => x.id !== i.id))} hitSlop={8}>
+            <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 16 }}>×</Text>
+          </Pressable>
+        </View>
+      ))}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Pressable onPress={() => setItems([...person.items, emptySplitItem()])} style={[s.small, { backgroundColor: tokens.cardAlt, minHeight: 36 }]}>
+          <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>{t('bill.addItem')}</Text>
+        </Pressable>
+        {hasLines(person) && (
+          <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12 }}>{t('bill.itemsSumHint')}</Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
+/** One saved line of an existing debt: title and price edit in place, saved when the field loses focus. */
+function ItemRow({ item, onSave, onDelete }: { item: DebtItem; onSave: (id: string, title: string, amount: number) => void; onDelete: (id: string) => void }) {
+  const { tokens } = useTheme();
+  const { t } = useLanguage();
+  const [title, setTitle] = useState(item.title);
+  const [amount, setAmount] = useState(String(item.amount));
+  const field = [s.input, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }];
+  const commit = () => {
+    const n = Number(amount.replace(',', '.'));
+    if (!(n > 0)) return setAmount(String(item.amount));
+    if (title.trim() !== item.title || n !== Number(item.amount)) onSave(item.id, title.trim(), n);
+  };
+  return (
+    <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+      <TextInput value={title} onChangeText={setTitle} onBlur={commit} placeholder={t('bill.itemTitle')} placeholderTextColor={tokens.textMuted} style={[...field, { flex: 2, minWidth: 0 }]} />
+      <TextInput value={amount} onChangeText={setAmount} onBlur={commit} keyboardType="numeric" style={[...field, { flex: 1, minWidth: 0 }]} />
+      <Pressable onPress={() => onDelete(item.id)} hitSlop={8}>
+        <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 12.5 }}>{t('common.delete')}</Text>
+      </Pressable>
     </View>
   );
 }
@@ -163,36 +252,82 @@ export function DebtExtrasEditor({
   transactionId,
   hideReceipt,
   onChanged,
+  onItems,
+  noItems,
 }: {
   debtId: string;
   transactionId: string | null;
   hideReceipt: boolean;
   onChanged: () => void;
+  /** how many priced lines the debt has now — the amount field is read-only while there are any */
+  onItems?: (n: number) => void;
+  /** group debts keep their amount from the group, so no lines */
+  noItems?: boolean;
 }) {
   const { tokens } = useTheme();
   const { t } = useLanguage();
   const { user } = useAuth();
   const [offsets, setOffsets] = useState<DebtOffset[]>([]);
   const [files, setFiles] = useState<DebtFileRow[]>([]);
+  const [items, setItems] = useState<DebtItem[]>([]);
+  const [newTitle, setNewTitle] = useState('');
+  const [newPrice, setNewPrice] = useState('');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [offsetFiles, setOffsetFiles] = useState<StagedFile[]>([]);
   const [hide, setHide] = useState(hideReceipt);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const onItemsRef = useRef(onItems);
+  onItemsRef.current = onItems;
 
   const load = useCallback(async () => {
-    const [o, f] = await Promise.all([
+    const [o, f, i] = await Promise.all([
       supabase.from('debt_offsets').select('*').eq('debt_id', debtId).order('created_at'),
       supabase.from('debt_files').select('id, path, name, mime, offset_id').eq('debt_id', debtId).order('created_at'),
+      supabase.from('debt_items').select('*').eq('debt_id', debtId).order('sort').order('created_at'),
     ]);
     setOffsets((o.data ?? []) as DebtOffset[]);
     setFiles((f.data ?? []) as DebtFileRow[]);
+    setItems((i.data ?? []) as DebtItem[]);
+    onItemsRef.current?.((i.data ?? []).length);
   }, [debtId]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  async function addItem() {
+    const n = Number(newPrice.replace(',', '.'));
+    if (!user || !(n > 0)) return;
+    setBusy(true);
+    setError(null);
+    const { error: err } = await supabase
+      .from('debt_items')
+      .insert({ owner_id: user.id, debt_id: debtId, title: newTitle.trim(), amount: n, sort: items.length });
+    setBusy(false);
+    if (err) return fail(err.message);
+    setNewTitle('');
+    setNewPrice('');
+    await load();
+    onChanged();
+  }
+
+  async function saveItem(id: string, title: string, amount: number) {
+    setError(null);
+    const { error: err } = await supabase.from('debt_items').update({ title, amount }).eq('id', id);
+    if (err) return fail(err.message);
+    await load();
+    onChanged();
+  }
+
+  async function removeItem(id: string) {
+    setError(null);
+    const { error: err } = await supabase.from('debt_items').delete().eq('id', id);
+    if (err) return fail(err.message);
+    await load();
+    onChanged();
+  }
 
   const fail = (m: string) => setError(/cancel the whole debt/i.test(m) ? t('bill.offsetTooBig') : m);
 
@@ -243,7 +378,27 @@ export function DebtExtrasEditor({
 
   return (
     <View style={{ gap: 10 }}>
-      <Text style={{ color: tokens.text, fontFamily: fontFamily.extrabold, fontSize: 14, marginTop: 6 }}>{t('bill.offsetsTitle')}</Text>
+      {!noItems && (
+        <>
+          <Text style={{ color: tokens.text, fontFamily: fontFamily.extrabold, fontSize: 14, marginTop: 6 }}>{t('bill.itemsTitle')}</Text>
+          <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12 }}>{t('bill.itemsHint')}</Text>
+          {items.map((i) => (
+            <ItemRow key={`${i.id}-${i.title}-${i.amount}`} item={i} onSave={saveItem} onDelete={removeItem} />
+          ))}
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TextInput value={newTitle} onChangeText={setNewTitle} placeholder={t('bill.itemTitle')} placeholderTextColor={tokens.textMuted} style={[...field, { flex: 2, minWidth: 0 }]} />
+            <TextInput value={newPrice} onChangeText={setNewPrice} keyboardType="numeric" placeholder={t('bill.itemPrice')} placeholderTextColor={tokens.textMuted} style={[...field, { flex: 1, minWidth: 0 }]} />
+          </View>
+          <Pressable
+            onPress={addItem}
+            disabled={busy || !Number(newPrice.replace(',', '.'))}
+            style={[s.small, { alignSelf: 'flex-start', backgroundColor: tokens.accent, opacity: busy || !Number(newPrice.replace(',', '.')) ? 0.5 : 1 }]}
+          >
+            <Text style={{ color: tokens.accentText, fontFamily: fontFamily.bold, fontSize: 13 }}>{t('bill.itemAdd')}</Text>
+          </Pressable>
+        </>
+      )}
+      <Text style={{ color: tokens.text, fontFamily: fontFamily.extrabold, fontSize: 14, marginTop: 10 }}>{t('bill.offsetsTitle')}</Text>
       <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12 }}>{t('bill.offsetsHint')}</Text>
       {offsets.map((o) => (
         <View key={o.id} style={{ gap: 4 }}>
@@ -266,14 +421,14 @@ export function DebtExtrasEditor({
           keyboardType="numeric"
           placeholder={t('bill.offsetAmount')}
           placeholderTextColor={tokens.textMuted}
-          style={[...field, { flex: 1 }]}
+          style={[...field, { flex: 1, minWidth: 0 }]}
         />
         <TextInput
           value={note}
           onChangeText={setNote}
           placeholder={t('bill.offsetNote')}
           placeholderTextColor={tokens.textMuted}
-          style={[...field, { flex: 2 }]}
+          style={[...field, { flex: 2, minWidth: 0 }]}
         />
       </View>
       <FileChips files={offsetFiles} onRemove={(i) => setOffsetFiles(offsetFiles.filter((_, j) => j !== i))} />
@@ -314,6 +469,7 @@ export function DebtExtrasEditor({
 
 const s = StyleSheet.create({
   input: { height: 44, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, fontFamily: fontFamily.semibold, fontSize: 14 },
+  areaSmall: { minHeight: 44, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontFamily: fontFamily.medium, fontSize: 13.5, textAlignVertical: 'top' },
   area: { minHeight: 120, borderRadius: 12, borderWidth: 1, padding: 12, fontFamily: fontFamily.medium, fontSize: 14, textAlignVertical: 'top' },
   small: { minHeight: 44, borderRadius: 10, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, minHeight: 38 },

@@ -27,6 +27,18 @@ export async function insertDebtFiles(userId: string, debtId: string, files: Sta
   );
 }
 
+/** Priced lines of a debt (0022): the database then keeps debts.amount = their sum. */
+export async function insertDebtItems(userId: string, debtId: string, items: { title: string; amount: number }[]) {
+  if (items.length === 0) return;
+  await supabase.from('debt_items').insert(
+    items.map((it, i) => ({ owner_id: userId, debt_id: debtId, title: it.title, amount: it.amount, sort: i }))
+  );
+}
+
+/** Lines as plain text — used when debts are merged into one plain debt (no per-line storage there). */
+export const itemsText = (items: { title: string; amount: number }[], cur: string) =>
+  items.map((i) => `${i.title ? `${i.title} — ` : ''}${i.amount} ${cur}`).join('\n');
+
 /** Owner-side viewing: signed URL for one stored path, opened in a new tab (opened synchronously to dodge popup blockers). */
 export async function openStoredFile(path: string) {
   const w = typeof window !== 'undefined' ? window.open('', '_blank') : null;

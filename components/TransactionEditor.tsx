@@ -20,7 +20,7 @@ import { categoryColor } from '@/lib/identity';
 import { budgetMonthForDate } from '@/lib/budget-month';
 import { DEBT_EDIT_COLUMNS, FILE_ACCEPT, isPdf, isUnpaid, uploadReceipt, type EditableDebt, type StagedFile } from '@/lib/debt-bill';
 import { DebtEditModal } from '@/components/DebtEditModal';
-import { DetailsFields, MergeChoice, type MergeKind } from '@/components/DebtExtras';
+import { DetailsFields, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
 import type { DebtStatus, EventRow } from '@/types/database';
 
 export type TransactionRow = {
@@ -212,7 +212,10 @@ export function TransactionEditor({
     return `/d/${token}`;
   }
   function updateSplitPerson(id: string, field: 'name' | 'amount', value: string) {
-    setSplitPeople((prev) => prev.map((p) => (p.id === id ? { ...p, [field]: value } : p)));
+    patchSplitPerson(id, { [field]: value });
+  }
+  function patchSplitPerson(id: string, patch: Partial<SplitPerson>) {
+    setSplitPeople((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   }
   function setMergeChoice(key: string, kind: MergeKind) {
     setMergeOffer((prev) => {
@@ -564,7 +567,7 @@ export function TransactionEditor({
                         placeholderTextColor={tokens.textMuted}
                         style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
                       />
-                      <DetailsFields details={splitDetails} onDetails={setSplitDetails} files={splitFiles} onFiles={setSplitFiles} />
+                      <DetailsFields details={splitDetails} onDetails={setSplitDetails} files={splitFiles} onFiles={setSplitFiles} hideText />
 
                       <View style={styles.splitEvenlyRow}>
                         <Pressable
@@ -588,28 +591,32 @@ export function TransactionEditor({
                       </View>
 
                       {splitPeople.map((p) => (
-                        <View key={p.id} style={styles.splitPersonRow}>
-                          <NameAutocompleteInput
-                            value={p.name}
-                            onChangeText={(v) => updateSplitPerson(p.id, 'name', v)}
-                            pastNames={debtHistory.pastNames}
-                            placeholder={tr('home.whoOwesPlaceholder')}
-                            containerStyle={{ flex: 2 }}
-                            inputStyle={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
-                          />
-                          <TextInput
-                            value={p.amount}
-                            onChangeText={(v) => updateSplitPerson(p.id, 'amount', v)}
-                            keyboardType="numeric"
-                            placeholder={tr('home.howMuchPlaceholder')}
-                            placeholderTextColor={tokens.textMuted}
-                            style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border, flex: 1 }]}
-                          />
-                          {splitPeople.length > 1 && (
-                            <Pressable onPress={() => setSplitPeople((prev) => prev.filter((x) => x.id !== p.id))} hitSlop={8}>
-                              <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 16 }}>×</Text>
-                            </Pressable>
-                          )}
+                        <View key={p.id}>
+                          <View style={styles.splitPersonRow}>
+                            <NameAutocompleteInput
+                              value={p.name}
+                              onChangeText={(v) => updateSplitPerson(p.id, 'name', v)}
+                              pastNames={debtHistory.pastNames}
+                              placeholder={tr('home.whoOwesPlaceholder')}
+                              containerStyle={{ flex: 2 }}
+                              inputStyle={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
+                            />
+                            <TextInput
+                              value={p.amount}
+                              onChangeText={(v) => updateSplitPerson(p.id, 'amount', v)}
+                              keyboardType="numeric"
+                              editable={!hasLines(p)}
+                              placeholder={tr('home.howMuchPlaceholder')}
+                              placeholderTextColor={tokens.textMuted}
+                              style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border, flex: 1, opacity: hasLines(p) ? 0.6 : 1 }]}
+                            />
+                            {splitPeople.length > 1 && (
+                              <Pressable onPress={() => setSplitPeople((prev) => prev.filter((x) => x.id !== p.id))} hitSlop={8}>
+                                <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 16 }}>×</Text>
+                              </Pressable>
+                            )}
+                          </View>
+                          <PersonExtras person={p} onChange={(patch) => patchSplitPerson(p.id, patch)} />
                         </View>
                       ))}
                       <Pressable

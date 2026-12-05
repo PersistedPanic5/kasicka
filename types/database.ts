@@ -355,6 +355,18 @@ export interface DebtOffset {
 }
 export type DebtOffsetInsert = Partial<DebtOffset> & Pick<DebtOffset, 'owner_id' | 'debt_id' | 'amount'>;
 export type DebtOffsetUpdate = Partial<DebtOffset>;
+/** One priced line of what a debt is made of; with lines the debt's amount is their sum (0022). */
+export interface DebtItem {
+  id: string;
+  owner_id: string;
+  debt_id: string;
+  title: string;
+  amount: number;
+  sort: number;
+  created_at: string;
+}
+export type DebtItemInsert = Partial<DebtItem> & Pick<DebtItem, 'owner_id' | 'debt_id' | 'title' | 'amount'>;
+export type DebtItemUpdate = Partial<DebtItem>;
 /** Attachment (receipt photo / PDF) on a debt or on one of its offsets (0020). */
 export interface DebtFile {
   id: string;
@@ -371,6 +383,7 @@ export type DebtFileUpdate = Partial<DebtFile>;
 /** What the public RPC get_debt_bill returns (null for an unknown token). */
 export interface BillFile { id: string; name: string; mime: string | null }
 export interface BillOffset { amount: number; note: string | null; date: string; files: BillFile[] }
+export interface BillLineItem { title: string; amount: number }
 export interface BillItem {
   title: string;
   amount: number;
@@ -379,6 +392,7 @@ export interface BillItem {
   date: string;
   offsets: BillOffset[];
   files: BillFile[];
+  lines: BillLineItem[];
 }
 export interface DebtBillView {
   status: DebtStatus;
@@ -399,6 +413,7 @@ export interface DebtBillView {
   settled_automatically: boolean;
   offsets: BillOffset[];
   files: BillFile[];
+  lines: BillLineItem[];
   items: BillItem[];
   past: { amount: number; paid_on: string | null; title: string }[];
 }
@@ -564,6 +579,7 @@ export interface Database {
       long_term_items: { Row: LongTermItem; Insert: LongTermItemInsert; Update: LongTermItemUpdate };
       debts: { Row: Debt; Insert: DebtInsert; Update: DebtUpdate };
       debt_offsets: { Row: DebtOffset; Insert: DebtOffsetInsert; Update: DebtOffsetUpdate };
+      debt_items: { Row: DebtItem; Insert: DebtItemInsert; Update: DebtItemUpdate };
       debt_files: { Row: DebtFile; Insert: DebtFileInsert; Update: DebtFileUpdate };
       debt_groups: { Row: DebtGroup; Insert: DebtGroupInsert; Update: DebtGroupUpdate };
       events: { Row: EventRow; Insert: EventInsert; Update: EventUpdate };

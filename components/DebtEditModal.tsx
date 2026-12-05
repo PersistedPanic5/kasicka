@@ -40,6 +40,8 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
   const [error, setError] = useState<string | null>(null);
   const [kids, setKids] = useState<EditableDebt[]>([]);
   const [groupMode, setGroupMode] = useState<string | null>(null);
+  // with priced lines the amount is their sum (kept by the database)
+  const [itemCount, setItemCount] = useState(0);
 
   const loadKids = useCallback(async () => {
     if (!initial.breakdown) return;
@@ -73,7 +75,7 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
   async function save() {
     const patch: Record<string, unknown> = { owed_by_name: name.trim(), message: message.trim() || null, details: details.trim() || null };
     if (!name.trim()) return setError(t('debts.nameError'));
-    if (!initial.breakdown && !(groupMode === 'ONE_QR')) {
+    if (!initial.breakdown && groupMode !== 'ONE_QR' && itemCount === 0) {
       const p = amountPatch(cur, Number(amount.replace(',', '.')));
       if (!p) return setError(Number(amount) > 0 ? t('bill.offsetTooBig') : t('debts.amountError'));
       Object.assign(patch, p);
@@ -123,9 +125,12 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
                   value={amount}
                   onChangeText={setAmount}
                   keyboardType="numeric"
-                  editable={groupMode !== 'ONE_QR'}
-                  style={[...input, groupMode === 'ONE_QR' && { opacity: 0.5 }]}
+                  editable={groupMode !== 'ONE_QR' && itemCount === 0}
+                  style={[...input, (groupMode === 'ONE_QR' || itemCount > 0) && { opacity: 0.5 }]}
                 />
+                {itemCount > 0 && (
+                  <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12, marginTop: 6 }}>{t('bill.amountFromItems')}</Text>
+                )}
                 {groupMode === 'ONE_QR' && (
                   <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12, marginTop: 6 }}>{t('bill.groupAmountLocked')}</Text>
                 )}
@@ -150,7 +155,14 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
               <DetailsFields details={details} onDetails={setDetails} />
             </View>
 
-            <DebtExtrasEditor debtId={initial.id} transactionId={initial.transaction_id} hideReceipt={initial.hide_receipt} onChanged={refresh} />
+            <DebtExtrasEditor
+              debtId={initial.id}
+              transactionId={initial.transaction_id}
+              hideReceipt={initial.hide_receipt}
+              onChanged={refresh}
+              onItems={setItemCount}
+              noItems={initial.breakdown || !!initial.group_id}
+            />
 
             {initial.breakdown && (
               <View style={{ marginTop: 18, gap: 10 }}>
@@ -186,6 +198,7 @@ function ChildEditor({ child, onChanged }: { child: EditableDebt; onChanged: () 
   const [message, setMessage] = useState(child.message ?? '');
   const [amount, setAmount] = useState(String(child.base_amount ?? child.amount));
   const [details, setDetails] = useState(child.details ?? '');
+  const [itemCount, setItemCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -195,7 +208,7 @@ function ChildEditor({ child, onChanged }: { child: EditableDebt; onChanged: () 
   }, [child.base_amount, child.amount]);
 
   async function save() {
-    const p = amountPatch(child, Number(amount.replace(',', '.')));
+    const p = itemCount > 0 ? {} : amountPatch(child, Number(amount.replace(',', '.')));
     if (!p) return setError(Number(amount) > 0 ? t('bill.offsetTooBig') : t('debts.amountError'));
     setBusy(true);
     setError(null);
@@ -226,11 +239,20 @@ function ChildEditor({ child, onChanged }: { child: EditableDebt; onChanged: () 
           <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12, marginTop: 12, marginBottom: 6 }}>
             {child.base_amount != null ? `${t('bill.original')} (${t('common.czk')})` : t('debts.amountLabel')}
           </Text>
-          <TextInput value={amount} onChangeText={setAmount} keyboardType="numeric" style={[s.input, { color: tokens.text, borderColor: tokens.border }]} />
+          <TextInput
+            value={amount}
+            onChangeText={setAmount}
+            keyboardType="numeric"
+            editable={itemCount === 0}
+            style={[s.input, { color: tokens.text, borderColor: tokens.border }, itemCount > 0 && { opacity: 0.5 }]}
+          />
+          {itemCount > 0 && (
+            <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12, marginTop: 6 }}>{t('bill.amountFromItems')}</Text>
+          )}
           <View style={{ marginTop: 12 }}>
             <DetailsFields details={details} onDetails={setDetails} />
           </View>
-          <DebtExtrasEditor debtId={child.id} transactionId={child.transaction_id} hideReceipt={child.hide_receipt} onChanged={onChanged} />
+          <DebtExtrasEditor debtId={child.id} transactionId={child.transaction_id} hideReceipt={child.hide_receipt} onChanged={onChanged} onItems={setItemCount} noItems={!!child.group_id} />
           {error && <Text style={{ color: tokens.coral, fontFamily: fontFamily.medium, fontSize: 12.5, marginTop: 10 }}>{error}</Text>}
           <Pressable onPress={save} disabled={busy} style={[s.btn, { backgroundColor: tokens.accent, marginTop: 14, flex: 0, opacity: busy ? 0.6 : 1 }]}>
             <Text style={{ color: tokens.accentText, fontFamily: fontFamily.bold, fontSize: 13.5 }}>{t('bill.saveItem')}</Text>

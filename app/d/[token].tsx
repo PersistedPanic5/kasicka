@@ -10,7 +10,7 @@ import { LogoMark } from '@/components/Logo';
 import { supabase } from '@/lib/supabase';
 import { buildSpdPayload, czechIBAN } from '@/lib/czech-qr-payment';
 import { translations, detectBrowserLanguage, type Language } from '@/lib/i18n';
-import type { BillFile, BillItem, BillOffset, DebtBillView } from '@/types/database';
+import type { BillFile, BillItem, BillLineItem, BillOffset, DebtBillView } from '@/types/database';
 
 /**
  * The public, no-login debt share page — matches DebtorShare.dc.html.
@@ -527,17 +527,17 @@ export default function DebtorSharePage() {
           )}
 
           {/* What the amount is made of: details, reciprocated expenses, itemised bill lines. */}
-          {(debt.details || debt.offsets.length > 0 || debt.items.length > 0 || debt.files.length > 0) && (
+          {(debt.details || debt.lines.length > 0 || debt.offsets.length > 0 || debt.items.length > 0 || debt.files.length > 0) && (
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: tokens.text }]}>{t('debtShare.expenses')}</Text>
               {debt.items.map((it, i) => (
-                <ExpenseBlock key={i} title={it.title} amount={it.amount} base={it.base_amount} date={it.date} details={it.details} offsets={it.offsets} files={it.files} onOpen={openFile} t={t} tokens={tokens} />
+                <ExpenseBlock key={i} title={it.title} amount={it.amount} base={it.base_amount} date={it.date} details={it.details} lines={it.lines} offsets={it.offsets} files={it.files} onOpen={openFile} t={t} tokens={tokens} />
               ))}
               {debt.items.length === 0 && (
-                <ExpenseBlock title={debt.description} amount={debt.amount} base={debt.base_amount} date={debt.date} details={debt.details} offsets={debt.offsets} files={debt.files} onOpen={openFile} t={t} tokens={tokens} plain />
+                <ExpenseBlock title={debt.description} amount={debt.amount} base={debt.base_amount} date={debt.date} details={debt.details} lines={debt.lines} offsets={debt.offsets} files={debt.files} onOpen={openFile} t={t} tokens={tokens} />
               )}
               {debt.items.length > 0 && (debt.details || debt.offsets.length > 0 || debt.files.length > 0) && (
-                <ExpenseBlock title={t('debtShare.total')} amount={debt.amount} base={debt.base_amount} date={debt.date} details={debt.details} offsets={debt.offsets} files={debt.files} onOpen={openFile} t={t} tokens={tokens} plain />
+                <ExpenseBlock title={t('debtShare.total')} amount={debt.amount} base={debt.base_amount} date={debt.date} details={debt.details} lines={debt.lines} offsets={debt.offsets} files={debt.files} onOpen={openFile} t={t} tokens={tokens} />
               )}
               {fileError && <Text style={{ color: tokens.coral, fontFamily: fontFamily.medium, fontSize: 12, marginTop: 6 }}>{t('debtShare.fileError')}</Text>}
             </View>
@@ -606,12 +606,12 @@ function ExpenseBlock(p: {
   base: number | null;
   date: string;
   details: string | null;
+  lines: BillLineItem[];
   offsets: BillOffset[];
   files: BillFile[];
   onOpen: (f: BillFile) => void;
   t: (k: string) => string;
   tokens: Tk;
-  plain?: boolean;
 }) {
   const { tokens, t } = p;
   const chip = (f: BillFile) => (
@@ -621,21 +621,22 @@ function ExpenseBlock(p: {
   );
   return (
     <View style={[styles.expense, { borderColor: tokens.border }]}>
-      {!p.plain && (
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline' }}>
-          <Text style={{ flex: 1, color: tokens.text, fontFamily: fontFamily.bold, fontSize: 13.5 }}>{p.title}</Text>
-          <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 13.5, fontVariant: ['tabular-nums'] }}>
-            {p.base != null ? `${p.base} → ${p.amount}` : p.amount} {t('common.czk')}
+      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline' }}>
+        <Text style={{ flex: 1, color: tokens.text, fontFamily: fontFamily.bold, fontSize: 13.5 }}>{p.title}</Text>
+        <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 13.5, fontVariant: ['tabular-nums'] }}>
+          {p.base != null ? `${p.base} → ${p.amount}` : p.amount} {t('common.czk')}
+        </Text>
+      </View>
+      <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 11.5, marginTop: 1 }}>{p.date}</Text>
+      {!!p.details && <Text selectable style={{ color: tokens.text, fontFamily: fontFamily.medium, fontSize: 13, lineHeight: 19, marginTop: 6 }}>{p.details}</Text>}
+      {p.lines.map((l, i) => (
+        <View key={i} style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline', marginTop: i === 0 ? 6 : 2 }}>
+          <Text style={{ flex: 1, color: tokens.text, fontFamily: fontFamily.medium, fontSize: 13 }}>{l.title || '—'}</Text>
+          <Text style={{ color: tokens.text, fontFamily: fontFamily.medium, fontSize: 13, fontVariant: ['tabular-nums'] }}>
+            {l.amount} {t('common.czk')}
           </Text>
         </View>
-      )}
-      {!p.plain && <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 11.5, marginTop: 1 }}>{p.date}</Text>}
-      {p.plain && p.base != null && (
-        <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12.5 }}>
-          {t('debtShare.total')}: {p.base} {t('common.czk')}
-        </Text>
-      )}
-      {!!p.details && <Text selectable style={{ color: tokens.text, fontFamily: fontFamily.medium, fontSize: 13, lineHeight: 19, marginTop: 6 }}>{p.details}</Text>}
+      ))}
       {p.offsets.map((o, i) => (
         <View key={i} style={{ marginTop: 6 }}>
           <Text style={{ color: tokens.greenFg, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>
@@ -645,11 +646,6 @@ function ExpenseBlock(p: {
           {o.files.length > 0 && <View style={styles.chipRow}>{o.files.map(chip)}</View>}
         </View>
       ))}
-      {p.plain && p.base != null && (
-        <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 13, marginTop: 6 }}>
-          {t('debtShare.toPay')}: {p.amount} {t('common.czk')}
-        </Text>
-      )}
       {p.files.length > 0 && <View style={styles.chipRow}>{p.files.map(chip)}</View>}
     </View>
   );

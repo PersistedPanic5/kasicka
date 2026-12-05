@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { insertDebtFiles, type StagedFile } from '@/lib/debt-bill';
+import { insertDebtFiles, insertDebtItems, itemsText, type StagedFile } from '@/lib/debt-bill';
 import { buildMergedFromSnapshot, mergeDebtMessages } from '@/lib/debt-merge';
 import type { MergedDebtSnapshot } from '@/types/database';
 
@@ -20,10 +20,21 @@ import type { MergedDebtSnapshot } from '@/types/database';
  * record one by one."
  */
 
+/** One priced line under a person ("Milk — 45"). With at least one line the person's amount is their sum. */
+export interface SplitItem {
+  id: string;
+  title: string;
+  amount: string;
+}
+
 export interface SplitPerson {
   id: string;
   name: string;
   amount: string;
+  /** free text: what they got, e.g. "milk, bread, eggs" — works with one typed amount */
+  details: string;
+  /** optional priced lines — works instead of typing the amount */
+  items: SplitItem[];
 }
 
 let idCounter = 0;
@@ -35,13 +46,42 @@ export function newSplitPersonId(): string {
 }
 
 export function emptySplitPerson(): SplitPerson {
-  return { id: newSplitPersonId(), name: '', amount: '' };
+  return { id: newSplitPersonId(), name: '', amount: '', details: '', items: [] };
 }
 
-/** Rows with both a name and a positive amount — what actually gets saved. */
-export function validSplitPeople(people: SplitPerson[]): { name: string; amount: number }[] {
+export function emptySplitItem(): SplitItem {
+  return { id: newSplitPersonId(), title: '', amount: '' };
+}
+
+const num = (v: string) => Number(v.replace(',', '.'));
+
+/** Lines with a positive price (a line without a name is fine — it just shows the price). */
+export function validSplitItems(items: SplitItem[]): { title: string; amount: number }[] {
+  return items
+    .map((i) => ({ title: i.title.trim(), amount: num(i.amount) }))
+    .filter((i) => Number.isFinite(i.amount) && i.amount > 0);
+}
+
+/** The amount string a person shows once they have priced lines. */
+export const itemsSum = (items: SplitItem[]): string =>
+  (Math.round(validSplitItems(items).reduce((s, i) => s + i.amount, 0) * 100) / 100).toString();
+
+export interface ValidSplitPerson {
+  name: string;
+  amount: number;
+  details: string | null;
+  items: { title: string; amount: number }[];
+}
+
+/** Rows with both a name and a positive amount — what actually gets saved.
+ * With priced lines the amount IS their sum (whatever is typed in the amount box is ignored). */
+export function validSplitPeople(people: SplitPerson[]): ValidSplitPerson[] {
   return people
-    .map((p) => ({ name: p.name.trim(), amount: Number(p.amount) }))
+    .map((p) => {
+      const items = validSplitItems(p.items);
+      const amount = items.length > 0 ? Number(itemsSum(p.items)) : Number(p.amount);
+      return { name: p.name.trim(), amount, details: p.details.trim() || null, items };
+    })
     .filter((p) => p.name.length > 0 && Number.isFinite(p.amount) && p.amount > 0);
 }
 
@@ -58,12 +98,19 @@ export function splitPeopleSum(people: SplitPerson[]): number {
  * starts fresh from `total` and the current person count — it's a pure
  * function, not something that accumulates state. */
 export function splitEvenly(total: number, people: SplitPerson[]): SplitPerson[] {
-  const n = people.length;
-  if (n === 0 || !Number.isFinite(total) || total <= 0) return people;
-  const totalCents = Math.round(total * 100);
-  const baseCents = Math.floor(totalCents / n);
-  const remainder = totalCents - baseCents * n;
-  return people.map((p, i) => ({ ...p, amount: ((baseCents + (i < remainder ? 1 : 0)) / 100).toFixed(2) }));
+  // people with priced lines are fixed; the rest share what is left
+  const fixed = people.filter((p) => validSplitItems(p.items).length > 0);
+  const free = people.length - fixed.length;
+  const left = total - fixed.reduce((s, p) => s + Number(itemsSum(p.items)), 0);
+  if (free === 0 || !Number.isFinite(left) || left <= 0) return people;
+  const totalCents = Math.round(left * 100);
+  const baseCents = Math.floor(totalCents / free);
+  const remainder = totalCents - baseCents * free;
+  let k = 0;
+  return people.map((p) => {
+    if (validSplitItems(p.items).length > 0) return p;
+    return { ...p, amount: ((baseCents + (k++ < remainder ? 1 : 0)) / 100).toFixed(2) };
+  });
 }
 
 export interface CreateSplitDebtsResult {
@@ -171,7 +218,7 @@ export interface CreateOrMergeDebtsParams {
   eventId?: string | null;
   targetAccountId: string;
   message: string | null;
-  people: { name: string; amount: number }[];
+  people: { name: string; amount: number; details?: string | null; items?: { title: string; amount: number }[] }[];
   /** From useDebtHistory() — each name's existing OUTSTANDING debt, if any. */
   outstandingByName: Map<string, OutstandingDebtMatch>;
   /** Lowercased, trimmed names the person actually opted to merge (from
@@ -214,13 +261,25 @@ export async function createOrMergeDebtsForSplit(params: CreateOrMergeDebtsParam
     const key = person.name.trim().toLowerCase();
     const candidate = params.mergeNames.has(key) ? params.outstandingByName.get(key) : undefined;
     const existing = candidate && !consumedExistingIds.has(candidate.id) ? candidate : undefined;
+    // the split-wide note plus this person's own
+    const own = [params.details, person.details].map((x) => x?.trim()).filter(Boolean).join('\n\n') || null;
     const billCandidate = params.billNames?.has(key) ? params.outstandingByName.get(key) : undefined;
     const billTarget = billCandidate && !consumedExistingIds.has(billCandidate.id) ? billCandidate : undefined;
 
     if (existing) {
       consumedExistingIds.add(existing.id);
       const mergedAmount = existing.amount + person.amount;
-      const details = [existing.details, params.details].filter(Boolean).join('\n\n') || null;
+      // a plain merged debt has no per-line storage: lines (theirs and the folded-in debt's) become text
+      const { data: oldLines } = await supabase.from('debt_items').select('title, amount').eq('debt_id', existing.id).order('sort');
+      const details =
+        [
+          existing.details,
+          oldLines?.length ? itemsText(oldLines.map((i) => ({ title: i.title, amount: Number(i.amount) })), params.currencyLabel) : null,
+          own,
+          person.items?.length ? itemsText(person.items, params.currencyLabel) : null,
+        ]
+          .filter(Boolean)
+          .join('\n\n') || null;
       const mergedMessage = mergeDebtMessages(
         [
           { message: existing.message, amount: existing.amount },
@@ -299,7 +358,7 @@ export async function createOrMergeDebtsForSplit(params: CreateOrMergeDebtsParam
         amount: person.amount,
         target_account_id: params.targetAccountId,
         message: params.message,
-        details: params.details?.trim() || null,
+        details: own,
       })
       .select('id, share_token')
       .single();
@@ -308,6 +367,7 @@ export async function createOrMergeDebtsForSplit(params: CreateOrMergeDebtsParam
       failures.push(`${person.name}: ${error.message}`);
     } else if (data) {
       await insertDebtFiles(params.ownerId, data.id, params.files ?? []);
+      await insertDebtItems(params.ownerId, data.id, person.items ?? []);
       let token = data.share_token;
       if (billTarget) {
         consumedExistingIds.add(billTarget.id);

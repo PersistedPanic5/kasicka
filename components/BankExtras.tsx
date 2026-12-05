@@ -7,7 +7,7 @@ import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { NameAutocompleteInput } from '@/components/NameAutocompleteInput';
 import { ShareModePicker } from '@/components/ShareModePicker';
-import { DetailsFields, MergeChoice, type MergeKind } from '@/components/DebtExtras';
+import { DetailsFields, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
 import { FILE_ACCEPT, isPdf, uploadReceipt, type StagedFile } from '@/lib/debt-bill';
 import { createGroupDebts, groupProblem, type ShareMode } from '@/lib/debt-groups';
 import {
@@ -229,8 +229,9 @@ export function SplitFields({
   const total = Number(value.total) || 0;
   const sum = splitPeopleSum(value.people);
   const remaining = Math.round((total - sum) * 100) / 100;
-  const setPerson = (id: string, field: 'name' | 'amount', v: string) =>
-    onChange({ ...value, people: value.people.map((p) => (p.id === id ? { ...p, [field]: v } : p)) });
+  const patchPerson = (id: string, patch: Partial<SplitPerson>) =>
+    onChange({ ...value, people: value.people.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
+  const setPerson = (id: string, field: 'name' | 'amount', v: string) => patchPerson(id, { [field]: v });
   const field = [s.input, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }];
 
   return (
@@ -255,6 +256,7 @@ export function SplitFields({
         onDetails={(details) => onChange({ ...value, details })}
         files={value.files}
         onFiles={(files) => onChange({ ...value, files })}
+        hideText={value.shareMode === 'INDIVIDUAL'}
       />
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <Pressable
@@ -288,9 +290,10 @@ export function SplitFields({
                 value={p.amount}
                 onChangeText={(v) => setPerson(p.id, 'amount', v)}
                 keyboardType="numeric"
+                editable={!hasLines(p)}
                 placeholder={t('home.howMuchPlaceholder')}
                 placeholderTextColor={tokens.textMuted}
-                style={[...field, { flex: 1 }]}
+                style={[...field, { flex: 1, opacity: hasLines(p) ? 0.6 : 1 }]}
               />
               {value.people.length > 1 && (
                 <Pressable onPress={() => onChange({ ...value, people: value.people.filter((x) => x.id !== p.id) })} hitSlop={8} style={s.x}>
@@ -298,6 +301,7 @@ export function SplitFields({
                 </Pressable>
               )}
             </View>
+            {value.shareMode === 'INDIVIDUAL' && <PersonExtras person={p} onChange={(patch) => patchPerson(p.id, patch)} />}
             {open && value.shareMode === 'INDIVIDUAL' && (
               <View style={{ gap: 6 }}>
                 <Text style={[s.hint, { color: tokens.textMuted }]}>

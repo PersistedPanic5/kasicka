@@ -25,7 +25,7 @@ import { NameAutocompleteInput } from '@/components/NameAutocompleteInput';
 import { ShareModePicker } from '@/components/ShareModePicker';
 import { createGroupDebts, groupLink, groupProblem, type ShareMode } from '@/lib/debt-groups';
 import { FILE_ACCEPT, isPdf, uploadReceipt, type StagedFile } from '@/lib/debt-bill';
-import { DetailsFields, MergeChoice, type MergeKind } from '@/components/DebtExtras';
+import { DetailsFields, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
 
 /** One split person's name matching an existing outstanding debt, offered
  * for merging at Save time — see the mergeOffer state below and
@@ -355,7 +355,10 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
     setSplitPeople((prev) => (prev.length <= 1 ? prev : prev.filter((p) => p.id !== id)));
   }
   function updateSplitPerson(id: string, field: 'name' | 'amount', value: string) {
-    setSplitPeople((prev) => prev.map((p) => (p.id === id ? { ...p, [field]: value } : p)));
+    patchSplitPerson(id, { [field]: value });
+  }
+  function patchSplitPerson(id: string, patch: Partial<SplitPerson>) {
+    setSplitPeople((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   }
   /** Divides splitTotalAmount evenly across the current people list —
    * re-pressable any time the total or the people list changes, since it's
@@ -919,7 +922,7 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
             placeholderTextColor={tokens.textMuted}
             style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
           />
-          <DetailsFields details={splitDetails} onDetails={setSplitDetails} files={splitFiles} onFiles={setSplitFiles} />
+          <DetailsFields details={splitDetails} onDetails={setSplitDetails} files={splitFiles} onFiles={setSplitFiles} hideText={shareMode === 'INDIVIDUAL'} />
 
           <View style={styles.splitEvenlyRow}>
             <Pressable
@@ -945,28 +948,32 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
           </View>
 
           {splitPeople.map((p) => (
-            <View key={p.id} style={styles.splitPersonRow}>
-              <NameAutocompleteInput
-                value={p.name}
-                onChangeText={(v) => updateSplitPerson(p.id, 'name', v)}
-                pastNames={debtHistory.pastNames}
-                placeholder={t('home.whoOwesPlaceholder')}
-                containerStyle={{ flex: 2 }}
-                inputStyle={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
-              />
-              <TextInput
-                value={p.amount}
-                onChangeText={(v) => updateSplitPerson(p.id, 'amount', v)}
-                keyboardType="numeric"
-                placeholder={t('home.howMuchPlaceholder')}
-                placeholderTextColor={tokens.textMuted}
-                style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border, flex: 1 }]}
-              />
-              {splitPeople.length > 1 && (
-                <Pressable onPress={() => removeSplitPerson(p.id)} hitSlop={8}>
-                  <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 16 }}>×</Text>
-                </Pressable>
-              )}
+            <View key={p.id}>
+              <View style={styles.splitPersonRow}>
+                <NameAutocompleteInput
+                  value={p.name}
+                  onChangeText={(v) => updateSplitPerson(p.id, 'name', v)}
+                  pastNames={debtHistory.pastNames}
+                  placeholder={t('home.whoOwesPlaceholder')}
+                  containerStyle={{ flex: 2 }}
+                  inputStyle={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
+                />
+                <TextInput
+                  value={p.amount}
+                  onChangeText={(v) => updateSplitPerson(p.id, 'amount', v)}
+                  keyboardType="numeric"
+                  editable={!hasLines(p)}
+                  placeholder={t('home.howMuchPlaceholder')}
+                  placeholderTextColor={tokens.textMuted}
+                  style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border, flex: 1, opacity: hasLines(p) ? 0.6 : 1 }]}
+                />
+                {splitPeople.length > 1 && (
+                  <Pressable onPress={() => removeSplitPerson(p.id)} hitSlop={8}>
+                    <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 16 }}>×</Text>
+                  </Pressable>
+                )}
+              </View>
+              {shareMode === 'INDIVIDUAL' && <PersonExtras person={p} onChange={(patch) => patchSplitPerson(p.id, patch)} />}
             </View>
           ))}
           <Pressable onPress={addSplitPerson} style={[styles.splitAddPersonBtn, { backgroundColor: tokens.cardAlt }]}>
