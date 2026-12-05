@@ -42,7 +42,6 @@ export async function createGroupDebts(p: {
   message: string | null;
   mode: Exclude<ShareMode, 'INDIVIDUAL'>;
   people: { name: string; amount: number }[];
-  details?: string | null;
   files?: StagedFile[];
 }): Promise<{ groupToken: string | null; count: number; error: string | null }> {
   const perPerson = Math.max(...p.people.map((x) => x.amount));
@@ -71,7 +70,6 @@ export async function createGroupDebts(p: {
         target_account_id: p.targetAccountId,
         message: p.message,
         group_id: group.id,
-        details: p.details?.trim() || null,
       }))
     )
     .select('id');

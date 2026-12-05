@@ -380,6 +380,7 @@ export default function DebtorSharePage() {
               {t('debtShare.continuedNote')}
             </Text>
           )}
+          <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12 }}>{t('debtShare.toPay')}</Text>
           <Text style={{ color: tokens.text, fontFamily: fontFamily.regular, fontSize: 34, lineHeight: 38 }}>
             {debt.amount}
             <Text style={{ color: tokens.textMuted, fontSize: 15, fontFamily: fontFamily.medium }}> {t('common.czk')}</Text>
@@ -526,18 +527,48 @@ export default function DebtorSharePage() {
             </View>
           )}
 
-          {/* What the amount is made of: details, reciprocated expenses, itemised bill lines. */}
-          {(debt.details || debt.lines.length > 0 || debt.offsets.length > 0 || debt.items.length > 0 || debt.files.length > 0) && (
+          {/* What the amount is made of: the list (item lines, or the bill's debts), reciprocated expenses, total. */}
+          {(debt.lines.length > 0 || debt.offsets.length > 0 || debt.items.length > 0 || debt.files.length > 0) && (
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: tokens.text }]}>{t('debtShare.expenses')}</Text>
-              {debt.items.map((it, i) => (
-                <ExpenseBlock key={i} title={it.title} amount={it.amount} base={it.base_amount} date={it.date} details={it.details} lines={it.lines} offsets={it.offsets} files={it.files} onOpen={openFile} t={t} tokens={tokens} />
-              ))}
-              {debt.items.length === 0 && (
-                <ExpenseBlock title={debt.description} amount={debt.amount} base={debt.base_amount} date={debt.date} details={debt.details} lines={debt.lines} offsets={debt.offsets} files={debt.files} onOpen={openFile} t={t} tokens={tokens} />
+              {debt.items.length > 0 ? (
+                debt.items.map((it, i) => (
+                  <ExpenseBlock key={i} title={it.title} amount={it.amount} base={it.base_amount} date={it.date} lines={it.lines} offsets={it.offsets} files={it.files} onOpen={openFile} t={t} tokens={tokens} />
+                ))
+              ) : (
+                <ExpenseBlock
+                  title={debt.description}
+                  amount={debt.base_amount ?? debt.amount}
+                  base={null}
+                  single
+                  lines={debt.lines}
+                  offsets={debt.offsets}
+                  files={debt.files}
+                  onOpen={openFile}
+                  t={t}
+                  tokens={tokens}
+                />
               )}
-              {debt.items.length > 0 && (debt.details || debt.offsets.length > 0 || debt.files.length > 0) && (
-                <ExpenseBlock title={t('debtShare.total')} amount={debt.amount} base={debt.base_amount} date={debt.date} details={debt.details} lines={debt.lines} offsets={debt.offsets} files={debt.files} onOpen={openFile} t={t} tokens={tokens} />
+              {/* The total gets its own row whenever the list alone doesn't make it obvious. */}
+              {(debt.items.length > 0 || debt.lines.length > 1 || debt.offsets.length > 0) && (
+                <View style={[styles.totalRow, { borderColor: tokens.border }]}>
+                  <Text style={{ flex: 1, color: tokens.text, fontFamily: fontFamily.extrabold, fontSize: 14 }}>
+                    {debt.offsets.length > 0 ? t('debtShare.toPay') : t('debtShare.total')}
+                  </Text>
+                  <Text style={{ color: tokens.text, fontFamily: fontFamily.extrabold, fontSize: 14, fontVariant: ['tabular-nums'] }}>
+                    {debt.amount} {t('common.czk')}
+                  </Text>
+                </View>
+              )}
+              {debt.items.length > 0 && debt.offsets.length > 0 && (
+                <View style={{ marginTop: 6 }}>
+                  {debt.offsets.map((o, i) => (
+                    <Text key={i} style={{ color: tokens.greenFg, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>
+                      − {o.amount} {t('common.czk')} · {t('debtShare.youPaid')}
+                      {o.note ? `: ${o.note}` : ''}
+                    </Text>
+                  ))}
+                </View>
               )}
               {fileError && <Text style={{ color: tokens.coral, fontFamily: fontFamily.medium, fontSize: 12, marginTop: 6 }}>{t('debtShare.fileError')}</Text>}
             </View>
@@ -599,13 +630,17 @@ export default function DebtorSharePage() {
 
 type Tk = ReturnType<typeof useTheme>['tokens'];
 
-/** One expense: title + amount (original → payable when reciprocated expenses exist), details, reciprocated lines, file chips. */
+/**
+ * One expense. `single` (a plain debt): just the list — its item lines, or one row with the title
+ * when it has none. Otherwise (a debt inside a bill): title + amount (original → payable when
+ * reciprocated expenses exist), date, and its item lines under it. Reciprocated lines and file chips follow.
+ */
 function ExpenseBlock(p: {
   title: string;
   amount: number;
   base: number | null;
-  date: string;
-  details: string | null;
+  date?: string;
+  single?: boolean;
   lines: BillLineItem[];
   offsets: BillOffset[];
   files: BillFile[];
@@ -619,24 +654,37 @@ function ExpenseBlock(p: {
       <Text numberOfLines={1} style={{ color: tokens.accent, fontFamily: fontFamily.semibold, fontSize: 12 }}>{f.name}</Text>
     </Pressable>
   );
+  const row = (title: string, amount: number, key: number, strong: boolean, top = 0) => (
+    <View key={key} style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline', marginTop: top }}>
+      <Text style={{ flex: 1, color: tokens.text, fontFamily: strong ? fontFamily.bold : fontFamily.medium, fontSize: strong ? 13.5 : 13 }}>{title || '—'}</Text>
+      <Text style={{ color: tokens.text, fontFamily: strong ? fontFamily.semibold : fontFamily.medium, fontSize: strong ? 13.5 : 13, fontVariant: ['tabular-nums'] }}>
+        {amount} {t('common.czk')}
+      </Text>
+    </View>
+  );
   return (
     <View style={[styles.expense, { borderColor: tokens.border }]}>
-      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline' }}>
-        <Text style={{ flex: 1, color: tokens.text, fontFamily: fontFamily.bold, fontSize: 13.5 }}>{p.title}</Text>
-        <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 13.5, fontVariant: ['tabular-nums'] }}>
-          {p.base != null ? `${p.base} → ${p.amount}` : p.amount} {t('common.czk')}
-        </Text>
-      </View>
-      <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 11.5, marginTop: 1 }}>{p.date}</Text>
-      {!!p.details && <Text selectable style={{ color: tokens.text, fontFamily: fontFamily.medium, fontSize: 13, lineHeight: 19, marginTop: 6 }}>{p.details}</Text>}
-      {p.lines.map((l, i) => (
-        <View key={i} style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline', marginTop: i === 0 ? 6 : 2 }}>
-          <Text style={{ flex: 1, color: tokens.text, fontFamily: fontFamily.medium, fontSize: 13 }}>{l.title || '—'}</Text>
-          <Text style={{ color: tokens.text, fontFamily: fontFamily.medium, fontSize: 13, fontVariant: ['tabular-nums'] }}>
-            {l.amount} {t('common.czk')}
-          </Text>
-        </View>
-      ))}
+      {p.single ? (
+        (p.lines.length > 0 ? p.lines : [{ title: p.title, amount: p.amount }]).map((l, i) => row(l.title, l.amount, i, false, i === 0 ? 0 : 4))
+      ) : (
+        <>
+          <View style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline' }}>
+            <Text style={{ flex: 1, color: tokens.text, fontFamily: fontFamily.bold, fontSize: 13.5 }}>{p.title}</Text>
+            <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 13.5, fontVariant: ['tabular-nums'] }}>
+              {p.base != null ? `${p.base} → ${p.amount}` : p.amount} {t('common.czk')}
+            </Text>
+          </View>
+          {!!p.date && <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 11.5, marginTop: 1 }}>{p.date}</Text>}
+          {p.lines.map((l, i) => (
+            <View key={i} style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline', marginTop: i === 0 ? 6 : 2, paddingLeft: 12 }}>
+              <Text style={{ flex: 1, color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12.5 }}>{l.title || '—'}</Text>
+              <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12.5, fontVariant: ['tabular-nums'] }}>
+                {l.amount} {t('common.czk')}
+              </Text>
+            </View>
+          ))}
+        </>
+      )}
       {p.offsets.map((o, i) => (
         <View key={i} style={{ marginTop: 6 }}>
           <Text style={{ color: tokens.greenFg, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>
@@ -655,6 +703,7 @@ const styles = StyleSheet.create({
   section: { width: '100%', marginTop: 24 },
   sectionTitle: { fontFamily: fontFamily.extrabold, fontSize: 15, marginBottom: 8 },
   expense: { borderTopWidth: 1, paddingVertical: 10 },
+  totalRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, borderTopWidth: 1, paddingTop: 10 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
   fileChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, minHeight: 34, justifyContent: 'center', maxWidth: '100%' },
   collapseHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },

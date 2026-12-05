@@ -20,7 +20,7 @@ import { categoryColor } from '@/lib/identity';
 import { budgetMonthForDate } from '@/lib/budget-month';
 import { DEBT_EDIT_COLUMNS, FILE_ACCEPT, isPdf, isUnpaid, uploadReceipt, type EditableDebt, type StagedFile } from '@/lib/debt-bill';
 import { DebtEditModal } from '@/components/DebtEditModal';
-import { DetailsFields, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
+import { FilesField, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
 import type { DebtStatus, EventRow } from '@/types/database';
 
 export type TransactionRow = {
@@ -193,7 +193,6 @@ export function TransactionEditor({
   const [splitEnabled, setSplitEnabled] = useState(expandSplit);
   const [splitTotalAmount, setSplitTotalAmount] = useState('');
   const [splitMessage, setSplitMessage] = useState('');
-  const [splitDetails, setSplitDetails] = useState('');
   const [splitFiles, setSplitFiles] = useState<StagedFile[]>([]);
   const [splitPeople, setSplitPeople] = useState<SplitPerson[]>([emptySplitPerson()]);
   const debtHistory = useDebtHistory();
@@ -267,7 +266,6 @@ export function TransactionEditor({
       outstandingByName: debtHistory.outstandingByName,
       mergeNames: offer?.chosen ?? new Set(),
       billNames: offer?.bills,
-      details: splitDetails,
       files: splitFiles,
       currencyLabel: tr('common.czk'),
     });
@@ -278,7 +276,6 @@ export function TransactionEditor({
       setSplitShareLinks(links.map((l) => ({ name: l.name, link: linkForToken(l.token) })));
       setSplitTotalAmount('');
       setSplitMessage('');
-      setSplitDetails('');
       setSplitFiles([]);
       setSplitPeople([emptySplitPerson()]);
       onChanged();
@@ -567,7 +564,7 @@ export function TransactionEditor({
                         placeholderTextColor={tokens.textMuted}
                         style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
                       />
-                      <DetailsFields details={splitDetails} onDetails={setSplitDetails} files={splitFiles} onFiles={setSplitFiles} hideText />
+                      <FilesField files={splitFiles} onFiles={setSplitFiles} />
 
                       <View style={styles.splitEvenlyRow}>
                         <Pressable

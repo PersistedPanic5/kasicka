@@ -83,44 +83,12 @@ export function FileChips({ files, onRemove }: { files: { name: string; path?: s
   );
 }
 
-/** The big optional "details of the split" window (+ staged files when `files` is given). */
-export function DetailsFields({
-  details,
-  onDetails,
-  files,
-  onFiles,
-  hideText,
-}: {
-  details: string;
-  onDetails: (v: string) => void;
-  files?: StagedFile[];
-  onFiles?: (f: StagedFile[]) => void;
-  /** only the attachments (the text goes per person) */
-  hideText?: boolean;
-}) {
-  const { tokens } = useTheme();
-  const { t } = useLanguage();
+/** Staged attachments for a split (photos / PDFs shown on every link of the split). */
+export function FilesField({ files, onFiles }: { files: StagedFile[]; onFiles: (f: StagedFile[]) => void }) {
   return (
     <View style={{ gap: 8 }}>
-      {!hideText && (
-        <>
-          <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12 }}>{t('bill.detailsLabel')}</Text>
-          <TextInput
-            value={details}
-            onChangeText={onDetails}
-            multiline
-            placeholder={t('bill.detailsPlaceholder')}
-            placeholderTextColor={tokens.textMuted}
-            style={[s.area, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }]}
-          />
-        </>
-      )}
-      {files && onFiles && (
-        <>
-          <FileChips files={files} onRemove={(i) => onFiles(files.filter((_, j) => j !== i))} />
-          <AttachButton onFiles={(f) => onFiles([...files, ...f])} />
-        </>
-      )}
+      <FileChips files={files} onRemove={(i) => onFiles(files.filter((_, j) => j !== i))} />
+      <AttachButton onFiles={(f) => onFiles([...files, ...f])} />
     </View>
   );
 }
@@ -129,8 +97,8 @@ export function DetailsFields({
 export const hasLines = (p: SplitPerson) => validSplitItems(p.items).length > 0;
 
 /**
- * Under each person of a split: a free-text box ("milk, bread, eggs" next to one typed
- * amount) and/or priced lines (amount = their sum). Both end up on that person's link.
+ * Under each person of a split: optional priced lines (title + price). With lines the person's
+ * amount is their sum and is listed on their link; without, you just type the amount.
  */
 export function PersonExtras({ person, onChange }: { person: SplitPerson; onChange: (patch: Partial<SplitPerson>) => void }) {
   const { tokens } = useTheme();
@@ -141,14 +109,6 @@ export function PersonExtras({ person, onChange }: { person: SplitPerson; onChan
   const field = [s.input, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }];
   return (
     <View style={{ gap: 6, marginBottom: 6 }}>
-      <TextInput
-        value={person.details}
-        onChangeText={(details) => onChange({ details })}
-        multiline
-        placeholder={t('bill.personDetailsPlaceholder')}
-        placeholderTextColor={tokens.textMuted}
-        style={[s.areaSmall, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }]}
-      />
       {person.items.map((i) => (
         <View key={i.id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
           <TextInput
@@ -469,8 +429,6 @@ export function DebtExtrasEditor({
 
 const s = StyleSheet.create({
   input: { height: 44, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, fontFamily: fontFamily.semibold, fontSize: 14 },
-  areaSmall: { minHeight: 44, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontFamily: fontFamily.medium, fontSize: 13.5, textAlignVertical: 'top' },
-  area: { minHeight: 120, borderRadius: 12, borderWidth: 1, padding: 12, fontFamily: fontFamily.medium, fontSize: 14, textAlignVertical: 'top' },
   small: { minHeight: 44, borderRadius: 10, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, minHeight: 38 },
   opt: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1.5, borderRadius: 12, padding: 10 },

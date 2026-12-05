@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { insertDebtFiles, insertDebtItems, itemsText, type StagedFile } from '@/lib/debt-bill';
+import { insertDebtFiles, insertDebtItems, type StagedFile } from '@/lib/debt-bill';
 import { buildMergedFromSnapshot, mergeDebtMessages } from '@/lib/debt-merge';
 import type { MergedDebtSnapshot } from '@/types/database';
 
@@ -31,9 +31,7 @@ export interface SplitPerson {
   id: string;
   name: string;
   amount: string;
-  /** free text: what they got, e.g. "milk, bread, eggs" — works with one typed amount */
-  details: string;
-  /** optional priced lines — works instead of typing the amount */
+  /** optional priced lines (title + price) — the amount is then their sum */
   items: SplitItem[];
 }
 
@@ -46,7 +44,7 @@ export function newSplitPersonId(): string {
 }
 
 export function emptySplitPerson(): SplitPerson {
-  return { id: newSplitPersonId(), name: '', amount: '', details: '', items: [] };
+  return { id: newSplitPersonId(), name: '', amount: '', items: [] };
 }
 
 export function emptySplitItem(): SplitItem {
@@ -69,7 +67,6 @@ export const itemsSum = (items: SplitItem[]): string =>
 export interface ValidSplitPerson {
   name: string;
   amount: number;
-  details: string | null;
   items: { title: string; amount: number }[];
 }
 
@@ -80,7 +77,7 @@ export function validSplitPeople(people: SplitPerson[]): ValidSplitPerson[] {
     .map((p) => {
       const items = validSplitItems(p.items);
       const amount = items.length > 0 ? Number(itemsSum(p.items)) : Number(p.amount);
-      return { name: p.name.trim(), amount, details: p.details.trim() || null, items };
+      return { name: p.name.trim(), amount, items };
     })
     .filter((p) => p.name.length > 0 && Number.isFinite(p.amount) && p.amount > 0);
 }
@@ -135,7 +132,6 @@ export interface OutstandingDebtMatch {
   merged_from: MergedDebtSnapshot[] | null;
   /** True when this open debt is already a "bill with details" (0020). */
   breakdown: boolean;
-  details: string | null;
 }
 
 export interface DebtHistory {
@@ -168,7 +164,7 @@ export function useDebtHistory(): DebtHistory {
     let cancelled = false;
     supabase
       .from('debts')
-      .select('id, owed_by_name, amount, message, status, transaction_id, target_account_id, merged_from, created_at, breakdown, details')
+      .select('id, owed_by_name, amount, message, status, transaction_id, target_account_id, merged_from, created_at, breakdown')
       .order('created_at', { ascending: false })
       .limit(500)
       .then(({ data }) => {
@@ -194,7 +190,6 @@ export function useDebtHistory(): DebtHistory {
               target_account_id: row.target_account_id,
               merged_from: row.merged_from ?? null,
               breakdown: !!row.breakdown,
-              details: row.details ?? null,
             });
           }
         }
@@ -218,7 +213,7 @@ export interface CreateOrMergeDebtsParams {
   eventId?: string | null;
   targetAccountId: string;
   message: string | null;
-  people: { name: string; amount: number; details?: string | null; items?: { title: string; amount: number }[] }[];
+  people: { name: string; amount: number; items?: { title: string; amount: number }[] }[];
   /** From useDebtHistory() — each name's existing OUTSTANDING debt, if any. */
   outstandingByName: Map<string, OutstandingDebtMatch>;
   /** Lowercased, trimmed names the person actually opted to merge (from
@@ -231,8 +226,7 @@ export interface CreateOrMergeDebtsParams {
    * kept as its own itemised line inside that person's bill (created, or
    * extended when their open debt already is one) — one QR, full details. */
   billNames?: Set<string>;
-  /** Optional free-text details + attachments, put on every debt of this split. */
-  details?: string | null;
+  /** Optional attachments, put on every debt of this split. */
   files?: StagedFile[];
   /** Localized currency label ("CZK"/"Kč") for the merged message's
    * amount tags — see lib/debt-merge.ts's mergeDebtMessages. */
@@ -261,25 +255,22 @@ export async function createOrMergeDebtsForSplit(params: CreateOrMergeDebtsParam
     const key = person.name.trim().toLowerCase();
     const candidate = params.mergeNames.has(key) ? params.outstandingByName.get(key) : undefined;
     const existing = candidate && !consumedExistingIds.has(candidate.id) ? candidate : undefined;
-    // the split-wide note plus this person's own
-    const own = [params.details, person.details].map((x) => x?.trim()).filter(Boolean).join('\n\n') || null;
     const billCandidate = params.billNames?.has(key) ? params.outstandingByName.get(key) : undefined;
     const billTarget = billCandidate && !consumedExistingIds.has(billCandidate.id) ? billCandidate : undefined;
 
     if (existing) {
       consumedExistingIds.add(existing.id);
       const mergedAmount = existing.amount + person.amount;
-      // a plain merged debt has no per-line storage: lines (theirs and the folded-in debt's) become text
+      // Every contribution becomes a priced line of the merged debt (so the person's link still lists
+      // what they pay for): an existing debt keeps its own lines when they add up to its amount,
+      // otherwise (typed amount, or reciprocated expenses already deducted) it is one line.
       const { data: oldLines } = await supabase.from('debt_items').select('title, amount').eq('debt_id', existing.id).order('sort');
-      const details =
-        [
-          existing.details,
-          oldLines?.length ? itemsText(oldLines.map((i) => ({ title: i.title, amount: Number(i.amount) })), params.currencyLabel) : null,
-          own,
-          person.items?.length ? itemsText(person.items, params.currencyLabel) : null,
-        ]
-          .filter(Boolean)
-          .join('\n\n') || null;
+      const oldItems = (oldLines ?? []).map((i) => ({ title: i.title, amount: Number(i.amount) }));
+      const oldSum = oldItems.reduce((sum, i) => sum + i.amount, 0);
+      const lines = [
+        ...(oldItems.length > 0 && Math.abs(oldSum - existing.amount) < 0.005 ? oldItems : [{ title: existing.message ?? '', amount: existing.amount }]),
+        ...(person.items?.length ? person.items : [{ title: params.message ?? '', amount: person.amount }]),
+      ];
       const mergedMessage = mergeDebtMessages(
         [
           { message: existing.message, amount: existing.amount },
@@ -302,7 +293,6 @@ export async function createOrMergeDebtsForSplit(params: CreateOrMergeDebtsParam
           amount: mergedAmount,
           target_account_id: params.targetAccountId,
           message: mergedMessage || null,
-          details,
           merged_from: buildMergedFromSnapshot([
             {
               owed_by_name: existing.owed_by_name,
@@ -332,6 +322,7 @@ export async function createOrMergeDebtsForSplit(params: CreateOrMergeDebtsParam
       if (data) {
         await supabase.from('debt_files').update({ debt_id: data.id }).eq('debt_id', existing.id);
         await insertDebtFiles(params.ownerId, data.id, params.files ?? []);
+        await insertDebtItems(params.ownerId, data.id, lines);
       }
       // Mark the old debt MERGED and point it at the replacement instead
       // of deleting it (supabase/migrations/0011_debts_merge_supersede.sql)
@@ -358,7 +349,6 @@ export async function createOrMergeDebtsForSplit(params: CreateOrMergeDebtsParam
         amount: person.amount,
         target_account_id: params.targetAccountId,
         message: params.message,
-        details: own,
       })
       .select('id, share_token')
       .single();

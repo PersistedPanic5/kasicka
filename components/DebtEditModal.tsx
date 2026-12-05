@@ -5,11 +5,11 @@ import { fontFamily } from '@/lib/theme';
 import { useLanguage } from '@/lib/language-context';
 import { supabase } from '@/lib/supabase';
 import { amountPatch, DEBT_EDIT_COLUMNS, type EditableDebt } from '@/lib/debt-bill';
-import { DebtExtrasEditor, DetailsFields } from '@/components/DebtExtras';
+import { DebtExtrasEditor } from '@/components/DebtExtras';
 
 /**
  * THE edit dialog for one debt — used by the Debts page and by the
- * transaction editor ("edit the split"). Name, amount, message, details,
+ * transaction editor ("edit the split"). Name, amount, message, item lines,
  * reciprocated expenses, attachments. For a bill with details it also edits
  * every debt inside the bill; the bill's total is recalculated by the
  * database (migration 0021). Callers only open it for unpaid debts.
@@ -35,7 +35,6 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
   const [name, setName] = useState(initial.owed_by_name);
   const [amount, setAmount] = useState(String(initial.base_amount ?? initial.amount));
   const [message, setMessage] = useState(initial.message ?? '');
-  const [details, setDetails] = useState(initial.details ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [kids, setKids] = useState<EditableDebt[]>([]);
@@ -73,7 +72,7 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
   }
 
   async function save() {
-    const patch: Record<string, unknown> = { owed_by_name: name.trim(), message: message.trim() || null, details: details.trim() || null };
+    const patch: Record<string, unknown> = { owed_by_name: name.trim(), message: message.trim() || null };
     if (!name.trim()) return setError(t('debts.nameError'));
     if (!initial.breakdown && groupMode !== 'ONE_QR' && itemCount === 0) {
       const p = amountPatch(cur, Number(amount.replace(',', '.')));
@@ -151,10 +150,6 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
               style={input}
             />
 
-            <View style={{ marginTop: 12 }}>
-              <DetailsFields details={details} onDetails={setDetails} />
-            </View>
-
             <DebtExtrasEditor
               debtId={initial.id}
               transactionId={initial.transaction_id}
@@ -190,14 +185,13 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
   );
 }
 
-/** One debt inside a bill: short name, original amount, details, reciprocated expenses, files — saved on its own. */
+/** One debt inside a bill: short name, original amount, item lines, reciprocated expenses, files — saved on its own. */
 function ChildEditor({ child, onChanged }: { child: EditableDebt; onChanged: () => void }) {
   const { tokens } = useTheme();
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState(child.message ?? '');
   const [amount, setAmount] = useState(String(child.base_amount ?? child.amount));
-  const [details, setDetails] = useState(child.details ?? '');
   const [itemCount, setItemCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -214,7 +208,7 @@ function ChildEditor({ child, onChanged }: { child: EditableDebt; onChanged: () 
     setError(null);
     const { error: err } = await supabase
       .from('debts')
-      .update({ ...p, message: message.trim() || null, details: details.trim() || null })
+      .update({ ...p, message: message.trim() || null })
       .eq('id', child.id);
     setBusy(false);
     if (err) return setError(/cancel the whole debt/i.test(err.message) ? t('bill.offsetTooBig') : err.message);
@@ -249,9 +243,6 @@ function ChildEditor({ child, onChanged }: { child: EditableDebt; onChanged: () 
           {itemCount > 0 && (
             <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12, marginTop: 6 }}>{t('bill.amountFromItems')}</Text>
           )}
-          <View style={{ marginTop: 12 }}>
-            <DetailsFields details={details} onDetails={setDetails} />
-          </View>
           <DebtExtrasEditor debtId={child.id} transactionId={child.transaction_id} hideReceipt={child.hide_receipt} onChanged={onChanged} onItems={setItemCount} noItems={!!child.group_id} />
           {error && <Text style={{ color: tokens.coral, fontFamily: fontFamily.medium, fontSize: 12.5, marginTop: 10 }}>{error}</Text>}
           <Pressable onPress={save} disabled={busy} style={[s.btn, { backgroundColor: tokens.accent, marginTop: 14, flex: 0, opacity: busy ? 0.6 : 1 }]}>

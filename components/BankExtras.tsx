@@ -7,7 +7,7 @@ import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { NameAutocompleteInput } from '@/components/NameAutocompleteInput';
 import { ShareModePicker } from '@/components/ShareModePicker';
-import { DetailsFields, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
+import { FilesField, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
 import { FILE_ACCEPT, isPdf, uploadReceipt, type StagedFile } from '@/lib/debt-bill';
 import { createGroupDebts, groupProblem, type ShareMode } from '@/lib/debt-groups';
 import {
@@ -37,8 +37,7 @@ export type Extras = {
   people: SplitPerson[];
   /** per person (trimmed, lower-case name) with an open debt: merge / bill with details / keep separate. Default: merge, or bill when theirs already is one. */
   kinds: Record<string, MergeKind>;
-  /** free-text details + attachments, put on every debt of the split */
-  details: string;
+  /** attachments, put on every debt of the split */
   files: StagedFile[];
   shareMode: ShareMode;
 };
@@ -52,7 +51,6 @@ export const emptyExtras = (): Extras => ({
   message: '',
   people: [emptySplitPerson()],
   kinds: {},
-  details: '',
   files: [],
   shareMode: 'INDIVIDUAL',
 });
@@ -97,7 +95,6 @@ export async function applyExtras(p: {
       message: e.message.trim() || null,
       mode: e.shareMode as 'ONE_QR' | 'PER_PERSON',
       people,
-      details: e.details,
       files: e.files,
     });
     return { debts: g.count, error: g.error ?? error };
@@ -120,7 +117,6 @@ export async function applyExtras(p: {
       outstandingByName: p.history.outstandingByName,
       mergeNames,
       billNames,
-      details: e.details,
       files: e.files,
       currencyLabel: p.currencyLabel,
     });
@@ -251,13 +247,7 @@ export function SplitFields({
         placeholderTextColor={tokens.textMuted}
         style={field}
       />
-      <DetailsFields
-        details={value.details}
-        onDetails={(details) => onChange({ ...value, details })}
-        files={value.files}
-        onFiles={(files) => onChange({ ...value, files })}
-        hideText={value.shareMode === 'INDIVIDUAL'}
-      />
+      <FilesField files={value.files} onFiles={(files) => onChange({ ...value, files })} />
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <Pressable
           onPress={() => onChange({ ...value, people: splitEvenly(total, value.people) })}

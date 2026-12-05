@@ -35,10 +35,6 @@ export async function insertDebtItems(userId: string, debtId: string, items: { t
   );
 }
 
-/** Lines as plain text — used when debts are merged into one plain debt (no per-line storage there). */
-export const itemsText = (items: { title: string; amount: number }[], cur: string) =>
-  items.map((i) => `${i.title ? `${i.title} — ` : ''}${i.amount} ${cur}`).join('\n');
-
 /** Owner-side viewing: signed URL for one stored path, opened in a new tab (opened synchronously to dodge popup blockers). */
 export async function openStoredFile(path: string) {
   const w = typeof window !== 'undefined' ? window.open('', '_blank') : null;
@@ -53,12 +49,12 @@ export type DebtFileRow = Pick<DebtFile, 'id' | 'path' | 'name' | 'mime' | 'offs
 
 /** Columns the edit dialog needs from `debts`. */
 export const DEBT_EDIT_COLUMNS =
-  'id, owed_by_name, amount, base_amount, status, share_token, transaction_id, message, details, breakdown, hide_receipt, group_id';
+  'id, owed_by_name, amount, base_amount, status, share_token, transaction_id, message, breakdown, hide_receipt, group_id';
 
 export type EditableDebt = Pick<
   Debt,
   | 'id' | 'owed_by_name' | 'amount' | 'base_amount' | 'status' | 'share_token' | 'transaction_id'
-  | 'message' | 'details' | 'breakdown' | 'hide_receipt' | 'group_id'
+  | 'message' | 'breakdown' | 'hide_receipt' | 'group_id'
 >;
 
 /** Unpaid = still editable. Paid (SETTLED) is frozen: the budget credit has already been booked. */

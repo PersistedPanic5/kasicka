@@ -25,7 +25,7 @@ import { NameAutocompleteInput } from '@/components/NameAutocompleteInput';
 import { ShareModePicker } from '@/components/ShareModePicker';
 import { createGroupDebts, groupLink, groupProblem, type ShareMode } from '@/lib/debt-groups';
 import { FILE_ACCEPT, isPdf, uploadReceipt, type StagedFile } from '@/lib/debt-bill';
-import { DetailsFields, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
+import { FilesField, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
 
 /** One split person's name matching an existing outstanding debt, offered
  * for merging at Save time — see the mergeOffer state below and
@@ -172,7 +172,6 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitTotalAmount, setSplitTotalAmount] = useState('');
   const [splitMessage, setSplitMessage] = useState('');
-  const [splitDetails, setSplitDetails] = useState('');
   const [splitFiles, setSplitFiles] = useState<StagedFile[]>([]);
   const [shareMode, setShareMode] = useState<ShareMode>('INDIVIDUAL');
   const [splitPeople, setSplitPeople] = useState<SplitPerson[]>([emptySplitPerson()]);
@@ -371,7 +370,6 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
     setSplitEnabled(false);
     setSplitTotalAmount('');
     setSplitMessage('');
-    setSplitDetails('');
     setSplitFiles([]);
     setShareMode('INDIVIDUAL');
     setSplitPeople([emptySplitPerson()]);
@@ -515,7 +513,6 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
         message: splitMessage.trim() || null,
         mode: shareMode as 'ONE_QR' | 'PER_PERSON',
         people: validPeople,
-        details: splitDetails,
         files: splitFiles,
       });
       if (g.error) setErrorMsg(`${t('common.shareLinkFailedPrefix')} ${g.error}`);
@@ -536,7 +533,6 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
         outstandingByName: debtHistory.outstandingByName,
         mergeNames: offer?.chosen ?? new Set(),
         billNames: offer?.bills,
-        details: splitDetails,
         files: splitFiles,
         currencyLabel: t('common.czk'),
       });
@@ -922,7 +918,7 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
             placeholderTextColor={tokens.textMuted}
             style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
           />
-          <DetailsFields details={splitDetails} onDetails={setSplitDetails} files={splitFiles} onFiles={setSplitFiles} hideText={shareMode === 'INDIVIDUAL'} />
+          <FilesField files={splitFiles} onFiles={setSplitFiles} />
 
           <View style={styles.splitEvenlyRow}>
             <Pressable

@@ -388,7 +388,6 @@ export interface BillItem {
   title: string;
   amount: number;
   base_amount: number | null;
-  details: string | null;
   date: string;
   offsets: BillOffset[];
   files: BillFile[];
@@ -403,7 +402,6 @@ export interface DebtBillView {
   base_amount: number | null;
   breakdown: boolean;
   description: string;
-  details: string | null;
   date: string;
   target_account_prefix: string | null;
   target_account_number: string | null;

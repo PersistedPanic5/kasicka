@@ -35,8 +35,7 @@ type DebtRow = {
   settled_via: 'FIO' | null;
   /** One-link group bill this debt belongs to (migration 0019). */
   group_id: string | null;
-  /** Migration 0020: split details, gross amount (when reciprocated expenses exist), bill flag, receipt visibility. */
-  details: string | null;
+  /** Migration 0020: gross amount (when reciprocated expenses exist), bill flag, receipt visibility. */
   base_amount: number | null;
   breakdown: boolean;
   hide_receipt: boolean;
@@ -104,7 +103,7 @@ export default function Debts() {
     const { data } = await supabase
       .from('debts')
       .select(
-        'id, owed_by_name, amount, status, share_token, transaction_id, target_account_id, message, created_at, merged_from, settled_via, group_id, details, base_amount, breakdown, hide_receipt'
+        'id, owed_by_name, amount, status, share_token, transaction_id, target_account_id, message, created_at, merged_from, settled_via, group_id, base_amount, breakdown, hide_receipt'
       )
       // A debt folded into another one via merge (supabase/migrations/
       // 0011_debts_merge_supersede.sql) is history, not something to act

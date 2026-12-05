@@ -434,7 +434,6 @@ const en = {
     open: 'Open',
   },
   bill: {
-    personDetailsPlaceholder: 'What they got — e.g. milk, bread, eggs (optional, shown on their link)',
     addItem: 'Add priced item',
     itemTitle: 'Item',
     itemPrice: 'Price',
@@ -443,8 +442,6 @@ const en = {
     itemsHint: 'Add priced items and the amount is calculated from them. Without items you type the amount yourself.',
     itemAdd: 'Add item',
     amountFromItems: 'The amount is calculated from the items below.',
-    detailsLabel: 'Details of the split',
-    detailsPlaceholder: 'What the amount is made of — items, who paid what… (optional, shown on their link)',
     attachFile: 'Attach photo / PDF',
     attaching: 'Uploading…',
     remove: 'Remove',
@@ -1041,7 +1038,6 @@ const cs: Dict = {
     open: 'Otevřít',
   },
   bill: {
-    personDetailsPlaceholder: 'Co dostal/a — např. mléko, chleba, vejce (nepovinné, zobrazí se na jejich odkazu)',
     addItem: 'Přidat položku s cenou',
     itemTitle: 'Položka',
     itemPrice: 'Cena',
@@ -1050,8 +1046,6 @@ const cs: Dict = {
     itemsHint: 'Přidej položky s cenou a částka se z nich spočítá. Bez položek zadáš částku ručně.',
     itemAdd: 'Přidat položku',
     amountFromItems: 'Částka se počítá z položek níže.',
-    detailsLabel: 'Podrobnosti rozdělení',
-    detailsPlaceholder: 'Z čeho se částka skládá — položky, kdo co platil… (nepovinné, zobrazí se na jejich odkazu)',
     attachFile: 'Přiložit foto / PDF',
     attaching: 'Nahrávám…',
     remove: 'Odebrat',
