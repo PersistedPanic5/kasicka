@@ -641,16 +641,12 @@ export default function Debts() {
                 </Text>
               </Pressable>
             )}
-            {debt.transaction_id && (
+            {/* one Edit: the whole expense (with its people and priced lines) when there is one, else the debt itself */}
+            {(debt.transaction_id || isUnpaid(debt.status)) && (
               <Pressable
-                onPress={() => openExpense(debt.transaction_id!)}
+                onPress={() => (debt.transaction_id ? openExpense(debt.transaction_id) : setEditing(debt))}
                 style={[styles.smallBtn, { backgroundColor: tokens.cardAlt }]}
               >
-                <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12 }}>{t('debts.editExpense')}</Text>
-              </Pressable>
-            )}
-            {isUnpaid(debt.status) && (
-              <Pressable onPress={() => setEditing(debt)} style={[styles.smallBtn, { backgroundColor: tokens.cardAlt }]}>
                 <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12 }}>{t('common.edit')}</Text>
               </Pressable>
             )}
@@ -955,6 +951,7 @@ export default function Debts() {
           accounts={accounts}
           events={allEvents}
           monthStartDay={monthStartDay}
+          expandSplit
           onClose={() => setExpense(null)}
           onChanged={load}
         />

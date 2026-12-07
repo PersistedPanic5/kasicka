@@ -104,14 +104,22 @@ export function PersonExtras({ person, onChange }: { person: SplitPerson; onChan
   const { tokens } = useTheme();
   const { t } = useLanguage();
   const setItems = (items: SplitItem[]) =>
-    onChange(validSplitItems(items).length ? { items, amount: itemsSum(items) } : { items });
+    onChange({ items, amount: validSplitItems(items).length ? itemsSum(items) : '' });
+  // Tab on the last price starts the next line, so a whole list can be typed without the mouse
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const addLine = () => {
+    const fresh = emptySplitItem();
+    setFocusId(fresh.id);
+    setItems([...person.items, fresh]);
+  };
   const edit = (id: string, f: Partial<SplitItem>) => setItems(person.items.map((i) => (i.id === id ? { ...i, ...f } : i)));
   const field = [s.input, { borderColor: tokens.border, backgroundColor: tokens.cardAlt, color: tokens.text }];
   return (
     <View style={{ gap: 6, marginBottom: 6 }}>
-      {person.items.map((i) => (
+      {person.items.map((i, idx) => (
         <View key={i.id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
           <TextInput
+            autoFocus={i.id === focusId}
             value={i.title}
             onChangeText={(title) => edit(i.id, { title })}
             placeholder={t('bill.itemTitle')}
@@ -121,6 +129,13 @@ export function PersonExtras({ person, onChange }: { person: SplitPerson; onChan
           <TextInput
             value={i.amount}
             onChangeText={(amount) => edit(i.id, { amount })}
+            onKeyPress={(e) => {
+              const k = e.nativeEvent as unknown as { key?: string; shiftKey?: boolean };
+              if (k.key === 'Tab' && !k.shiftKey && idx === person.items.length - 1 && i.amount.trim()) {
+                e.preventDefault?.();
+                addLine();
+              }
+            }}
             keyboardType="numeric"
             placeholder={t('bill.itemPrice')}
             placeholderTextColor={tokens.textMuted}
@@ -132,7 +147,7 @@ export function PersonExtras({ person, onChange }: { person: SplitPerson; onChan
         </View>
       ))}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <Pressable onPress={() => setItems([...person.items, emptySplitItem()])} style={[s.small, { backgroundColor: tokens.cardAlt, minHeight: 36 }]}>
+        <Pressable onPress={addLine} style={[s.small, { backgroundColor: tokens.cardAlt, minHeight: 36 }]}>
           <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>{t('bill.addItem')}</Text>
         </Pressable>
         {hasLines(person) && (

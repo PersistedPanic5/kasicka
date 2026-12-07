@@ -14,18 +14,17 @@ import {
   createOrMergeDebtsForSplit,
   emptySplitPerson,
   newSplitPersonId,
-  splitEvenly,
   splitPeopleSum,
   useDebtHistory,
   validSplitPeople,
   type OutstandingDebtMatch,
   type SplitPerson,
 } from '@/lib/split-people';
-import { NameAutocompleteInput } from '@/components/NameAutocompleteInput';
+import { SplitPeopleEditor } from '@/components/SplitPeopleEditor';
 import { ShareModePicker } from '@/components/ShareModePicker';
 import { createGroupDebts, groupLink, groupProblem, type ShareMode } from '@/lib/debt-groups';
 import { FILE_ACCEPT, isPdf, uploadReceipt, type StagedFile } from '@/lib/debt-bill';
-import { FilesField, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
+import { FilesField, MergeChoice, type MergeKind } from '@/components/DebtExtras';
 
 /** One split person's name matching an existing outstanding debt, offered
  * for merging at Save time — see the mergeOffer state below and
@@ -170,7 +169,6 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
 
   // ── Split with someone(s) (Pavel's multi-person rebuild) ────────────
   const [splitEnabled, setSplitEnabled] = useState(false);
-  const [splitTotalAmount, setSplitTotalAmount] = useState('');
   const [splitMessage, setSplitMessage] = useState('');
   const [splitFiles, setSplitFiles] = useState<StagedFile[]>([]);
   const [shareMode, setShareMode] = useState<ShareMode>('INDIVIDUAL');
@@ -344,31 +342,11 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
 
   // ── Split-people helpers (multi-person rebuild) ─────────────────────
   const splitSum = useMemo(() => splitPeopleSum(splitPeople), [splitPeople]);
-  const splitTotalNumeric = Number(splitTotalAmount) || 0;
-  const splitRemaining = Math.round((splitTotalNumeric - splitSum) * 100) / 100;
+  // the split total is always the sum of the people's priced lines
+  const splitTotalNumeric = splitSum;
 
-  function addSplitPerson() {
-    setSplitPeople((prev) => [...prev, emptySplitPerson()]);
-  }
-  function removeSplitPerson(id: string) {
-    setSplitPeople((prev) => (prev.length <= 1 ? prev : prev.filter((p) => p.id !== id)));
-  }
-  function updateSplitPerson(id: string, field: 'name' | 'amount', value: string) {
-    patchSplitPerson(id, { [field]: value });
-  }
-  function patchSplitPerson(id: string, patch: Partial<SplitPerson>) {
-    setSplitPeople((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-  }
-  /** Divides splitTotalAmount evenly across the current people list —
-   * re-pressable any time the total or the people list changes, since it's
-   * a pure recompute from whatever's currently in those two, not something
-   * that accumulates. */
-  function handleSplitEvenly() {
-    setSplitPeople((prev) => splitEvenly(splitTotalNumeric, prev));
-  }
   function resetSplitState() {
     setSplitEnabled(false);
-    setSplitTotalAmount('');
     setSplitMessage('');
     setSplitFiles([]);
     setShareMode('INDIVIDUAL');
@@ -426,10 +404,6 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
     const splitting = isExpense && splitEnabled && validPeople.length > 0 && splitTotalNumeric > 0;
     if (splitting && splitTotalNumeric > czkAmount) {
       setErrorMsg(t('home.splitTooBig'));
-      return;
-    }
-    if (splitting && splitSum > splitTotalNumeric + 0.01) {
-      setErrorMsg(t('home.splitOverAllocatedError'));
       return;
     }
 
@@ -901,16 +875,6 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
 
       {entryType === 'EXPENSE' && splitEnabled && (
         <View style={[styles.splitPanel, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
-          {/* Amount + message stay on top (Pavel's request) — the people
-              list is at the end, below the evenly-split control. */}
-          <TextInput
-            value={splitTotalAmount}
-            onChangeText={setSplitTotalAmount}
-            keyboardType="numeric"
-            placeholder={t('home.splitTotalPlaceholder')}
-            placeholderTextColor={tokens.textMuted}
-            style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
-          />
           <TextInput
             value={splitMessage}
             onChangeText={setSplitMessage}
@@ -920,63 +884,7 @@ export function ExpenseEntryForm({ variant = 'mobile' }: { variant?: 'mobile' | 
           />
           <FilesField files={splitFiles} onFiles={setSplitFiles} />
 
-          <View style={styles.splitEvenlyRow}>
-            <Pressable
-              onPress={handleSplitEvenly}
-              disabled={splitTotalNumeric <= 0}
-              style={[styles.splitAddPersonBtn, { backgroundColor: tokens.cardAlt, opacity: splitTotalNumeric > 0 ? 1 : 0.5 }]}
-            >
-              <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>
-                {t('home.splitEvenlyBtn')}
-              </Text>
-            </Pressable>
-            <Text
-              style={{
-                color: splitRemaining === 0 ? tokens.greenFg : splitRemaining < 0 ? tokens.coral : tokens.textMuted,
-                fontFamily: fontFamily.semibold,
-                fontSize: 12.5,
-              }}
-            >
-              {splitSum} / {splitTotalNumeric || 0} {t('common.czk')}
-              {splitRemaining > 0 ? ` · ${t('home.splitStillMissing')} ${splitRemaining}` : ''}
-              {splitRemaining < 0 ? ` · ${t('home.splitOverAllocated')} ${Math.abs(splitRemaining)}` : ''}
-            </Text>
-          </View>
-
-          {splitPeople.map((p) => (
-            <View key={p.id}>
-              <View style={styles.splitPersonRow}>
-                <NameAutocompleteInput
-                  value={p.name}
-                  onChangeText={(v) => updateSplitPerson(p.id, 'name', v)}
-                  pastNames={debtHistory.pastNames}
-                  placeholder={t('home.whoOwesPlaceholder')}
-                  containerStyle={{ flex: 2 }}
-                  inputStyle={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
-                />
-                <TextInput
-                  value={p.amount}
-                  onChangeText={(v) => updateSplitPerson(p.id, 'amount', v)}
-                  keyboardType="numeric"
-                  editable={!hasLines(p)}
-                  placeholder={t('home.howMuchPlaceholder')}
-                  placeholderTextColor={tokens.textMuted}
-                  style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border, flex: 1, opacity: hasLines(p) ? 0.6 : 1 }]}
-                />
-                {splitPeople.length > 1 && (
-                  <Pressable onPress={() => removeSplitPerson(p.id)} hitSlop={8}>
-                    <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 16 }}>×</Text>
-                  </Pressable>
-                )}
-              </View>
-              {shareMode === 'INDIVIDUAL' && <PersonExtras person={p} onChange={(patch) => patchSplitPerson(p.id, patch)} />}
-            </View>
-          ))}
-          <Pressable onPress={addSplitPerson} style={[styles.splitAddPersonBtn, { backgroundColor: tokens.cardAlt }]}>
-            <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>
-              {t('home.addPersonBtn')}
-            </Text>
-          </Pressable>
+          <SplitPeopleEditor people={splitPeople} onPeople={setSplitPeople} pastNames={debtHistory.pastNames} />
 
           <ShareModePicker value={shareMode} onChange={setShareMode} />
 

@@ -28,7 +28,12 @@ export function DebtEditModal({
   return <Body key={debt.id} initial={debt} onClose={onClose} onChanged={onChanged} />;
 }
 
-function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose: () => void; onChanged: () => void }) {
+/** The same edit form shown inline (no dialog) — used inside the expense editor. */
+export function DebtEditInline({ debt, onChanged }: { debt: EditableDebt; onChanged: () => void }) {
+  return <Body key={debt.id} initial={debt} onClose={() => {}} onChanged={onChanged} inline />;
+}
+
+function Body({ initial, onClose, onChanged, inline }: { initial: EditableDebt; onClose: () => void; onChanged: () => void; inline?: boolean }) {
   const { tokens } = useTheme();
   const { t } = useLanguage();
   const [cur, setCur] = useState(initial);
@@ -36,6 +41,7 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
   const [amount, setAmount] = useState(String(initial.base_amount ?? initial.amount));
   const [message, setMessage] = useState(initial.message ?? '');
   const [saving, setSaving] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [kids, setKids] = useState<EditableDebt[]>([]);
   const [groupMode, setGroupMode] = useState<string | null>(null);
@@ -90,6 +96,7 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
     if (err) return setError(err.message);
     onChanged();
     onClose();
+    if (inline) setSavedFlash(true);
   }
 
   const label = (text: string, top = 12) => (
@@ -97,14 +104,13 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
   );
   const input = [s.input, { color: tokens.text, borderColor: tokens.border }];
 
-  return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={s.overlay}>
-        <View style={[s.card, { backgroundColor: tokens.bg, borderColor: tokens.border }]}>
-          <ScrollView>
-            <Text style={{ color: tokens.text, fontFamily: fontFamily.extrabold, fontSize: 16, marginBottom: 6 }}>
-              {initial.breakdown ? t('bill.editBillTitle') : t('debts.editTitle')}
-            </Text>
+  const content = (
+    <>
+            {!inline && (
+              <Text style={{ color: tokens.text, fontFamily: fontFamily.extrabold, fontSize: 16, marginBottom: 6 }}>
+                {initial.breakdown ? t('bill.editBillTitle') : t('debts.editTitle')}
+              </Text>
+            )}
             {initial.breakdown && (
               <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12, marginBottom: 6 }}>{t('bill.explain')}</Text>
             )}
@@ -171,13 +177,24 @@ function Body({ initial, onClose, onChanged }: { initial: EditableDebt; onClose:
             {error && <Text style={{ color: tokens.coral, fontFamily: fontFamily.medium, fontSize: 12.5, marginTop: 12 }}>{error}</Text>}
 
             <View style={s.actions}>
-              <Pressable onPress={onClose} style={[s.btn, { backgroundColor: tokens.card }]}>
-                <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 14 }}>{t('common.cancel')}</Text>
-              </Pressable>
+              {!inline && (
+                <Pressable onPress={onClose} style={[s.btn, { backgroundColor: tokens.card }]}>
+                  <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 14 }}>{t('common.cancel')}</Text>
+                </Pressable>
+              )}
               <Pressable onPress={save} disabled={saving} style={[s.btn, { backgroundColor: tokens.accent, opacity: saving ? 0.6 : 1 }]}>
-                <Text style={{ color: tokens.accentText, fontFamily: fontFamily.bold, fontSize: 14 }}>{saving ? t('common.saving') : t('common.save')}</Text>
+                <Text style={{ color: tokens.accentText, fontFamily: fontFamily.bold, fontSize: 14 }}>{saving ? t('common.saving') : savedFlash ? t('home.savedBtn') : t('common.save')}</Text>
               </Pressable>
             </View>
+    </>
+  );
+  if (inline) return <View>{content}</View>;
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={s.overlay}>
+        <View style={[s.card, { backgroundColor: tokens.bg, borderColor: tokens.border }]}>
+          <ScrollView>
+            {content}
           </ScrollView>
         </View>
       </View>

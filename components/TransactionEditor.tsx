@@ -8,19 +8,18 @@ import { useLanguage } from '@/lib/language-context';
 import {
   createOrMergeDebtsForSplit,
   emptySplitPerson,
-  splitEvenly,
   splitPeopleSum,
   useDebtHistory,
   validSplitPeople,
   type OutstandingDebtMatch,
   type SplitPerson,
 } from '@/lib/split-people';
-import { NameAutocompleteInput } from '@/components/NameAutocompleteInput';
+import { SplitPeopleEditor } from '@/components/SplitPeopleEditor';
 import { categoryColor } from '@/lib/identity';
 import { budgetMonthForDate } from '@/lib/budget-month';
 import { DEBT_EDIT_COLUMNS, FILE_ACCEPT, isPdf, isUnpaid, uploadReceipt, type EditableDebt, type StagedFile } from '@/lib/debt-bill';
-import { DebtEditModal } from '@/components/DebtEditModal';
-import { FilesField, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
+import { DebtEditInline } from '@/components/DebtEditModal';
+import { FilesField, MergeChoice, type MergeKind } from '@/components/DebtExtras';
 import type { DebtStatus, EventRow } from '@/types/database';
 
 export type TransactionRow = {
@@ -150,7 +149,6 @@ export function TransactionEditor({
   const [debtsLoading, setDebtsLoading] = useState(true);
   // Which "merged" rows still sit inside an OPEN bill with details (those can be edited; plain merges can't).
   const [openBills, setOpenBills] = useState<Set<string>>(new Set());
-  const [editingDebt, setEditingDebt] = useState<LinkedDebt | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   async function loadDebts() {
     const { data } = await supabase
@@ -166,6 +164,7 @@ export function TransactionEditor({
       setOpenBills(new Set((parents ?? []).filter((p) => isUnpaid(p.status)).map((p) => p.share_token)));
     }
     setDebtsLoading(false);
+    if (rows.length > 0) setSplitEnabled(true);
   }
   async function deleteDebt(id: string) {
     if (pendingDeleteId !== id) {
@@ -191,7 +190,6 @@ export function TransactionEditor({
 
   // ── split ─────────────────────────────────────────────────────────
   const [splitEnabled, setSplitEnabled] = useState(expandSplit);
-  const [splitTotalAmount, setSplitTotalAmount] = useState('');
   const [splitMessage, setSplitMessage] = useState('');
   const [splitFiles, setSplitFiles] = useState<StagedFile[]>([]);
   const [splitPeople, setSplitPeople] = useState<SplitPerson[]>([emptySplitPerson()]);
@@ -203,18 +201,11 @@ export function TransactionEditor({
   const [splitCopiedIdx, setSplitCopiedIdx] = useState<number | null>(null);
 
   const splitSum = useMemo(() => splitPeopleSum(splitPeople), [splitPeople]);
-  const splitTotalNumeric = Number(splitTotalAmount) || 0;
-  const splitRemaining = Math.round((splitTotalNumeric - splitSum) * 100) / 100;
+  const splitTotalNumeric = splitSum; // always the sum of the priced lines
 
   function linkForToken(token: string) {
     if (Platform.OS === 'web' && typeof window !== 'undefined') return `${window.location.origin}/d/${token}`;
     return `/d/${token}`;
-  }
-  function updateSplitPerson(id: string, field: 'name' | 'amount', value: string) {
-    patchSplitPerson(id, { [field]: value });
-  }
-  function patchSplitPerson(id: string, patch: Partial<SplitPerson>) {
-    setSplitPeople((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   }
   function setMergeChoice(key: string, kind: MergeKind) {
     setMergeOffer((prev) => {
@@ -235,7 +226,6 @@ export function TransactionEditor({
     if (validPeople.length === 0) return setSplitError(tr('debts.nameError'));
     if (splitTotalNumeric <= 0) return setSplitError(tr('debts.amountError'));
     if (splitTotalNumeric > tx.amount) return setSplitError(tr('home.splitTooBig'));
-    if (splitSum > splitTotalNumeric + 0.01) return setSplitError(tr('home.splitOverAllocatedError'));
 
     if (!offer) {
       const matches = validPeople
@@ -274,7 +264,6 @@ export function TransactionEditor({
     if (links.length > 0) {
       await loadDebts();
       setSplitShareLinks(links.map((l) => ({ name: l.name, link: linkForToken(l.token) })));
-      setSplitTotalAmount('');
       setSplitMessage('');
       setSplitFiles([]);
       setSplitPeople([emptySplitPerson()]);
@@ -505,14 +494,12 @@ export function TransactionEditor({
                               </Text>
                             </View>
                             {editable ? (
-                              <View style={{ flexDirection: 'row', gap: 8 }}>
-                                <Pressable onPress={() => setEditingDebt(d)} style={[styles.smallBtn, { backgroundColor: tokens.cardAlt }]}>
-                                  <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>{tr('common.edit')}</Text>
-                                </Pressable>
+                              <View style={{ gap: 8 }}>
+                                <DebtEditInline debt={d} onChanged={() => { loadDebts(); onChanged(); }} />
                                 {!inOpenBill && (
                                   <Pressable
                                     onPress={() => deleteDebt(d.id)}
-                                    style={[styles.smallBtn, { backgroundColor: pendingDeleteId === d.id ? tokens.coral : tokens.cardAlt }]}
+                                    style={[styles.smallBtn, { backgroundColor: pendingDeleteId === d.id ? tokens.coral : tokens.cardAlt, alignSelf: 'flex-start' }]}
                                   >
                                     <Text
                                       style={{
@@ -543,20 +530,12 @@ export function TransactionEditor({
                 <>
                   <Pressable onPress={() => setSplitEnabled((v) => !v)} style={styles.splitToggle}>
                     <Text style={{ color: tokens.accent, fontFamily: fontFamily.semibold, fontSize: 13 }}>
-                      {splitEnabled ? tr('home.splitToggleOff') : tr('home.splitToggleOn')}
+                      {splitEnabled ? tr('home.splitToggleOff') : debts.length > 0 ? tr('home.addPersonBtn') : tr('home.splitToggleOn')}
                     </Text>
                   </Pressable>
 
                   {splitEnabled && (
                     <View style={[styles.splitPanel, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
-                      <TextInput
-                        value={splitTotalAmount}
-                        onChangeText={setSplitTotalAmount}
-                        keyboardType="numeric"
-                        placeholder={tr('home.splitTotalPlaceholder')}
-                        placeholderTextColor={tokens.textMuted}
-                        style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
-                      />
                       <TextInput
                         value={splitMessage}
                         onChangeText={setSplitMessage}
@@ -566,62 +545,7 @@ export function TransactionEditor({
                       />
                       <FilesField files={splitFiles} onFiles={setSplitFiles} />
 
-                      <View style={styles.splitEvenlyRow}>
-                        <Pressable
-                          onPress={() => setSplitPeople((prev) => splitEvenly(splitTotalNumeric, prev))}
-                          disabled={splitTotalNumeric <= 0}
-                          style={[styles.splitAddPersonBtn, { backgroundColor: tokens.cardAlt, opacity: splitTotalNumeric > 0 ? 1 : 0.5 }]}
-                        >
-                          <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>{tr('home.splitEvenlyBtn')}</Text>
-                        </Pressable>
-                        <Text
-                          style={{
-                            color: splitRemaining === 0 ? tokens.greenFg : splitRemaining < 0 ? tokens.coral : tokens.textMuted,
-                            fontFamily: fontFamily.semibold,
-                            fontSize: 12.5,
-                          }}
-                        >
-                          {splitSum} / {splitTotalNumeric || 0} {tr('common.czk')}
-                          {splitRemaining > 0 ? ` · ${tr('home.splitStillMissing')} ${splitRemaining}` : ''}
-                          {splitRemaining < 0 ? ` · ${tr('home.splitOverAllocated')} ${Math.abs(splitRemaining)}` : ''}
-                        </Text>
-                      </View>
-
-                      {splitPeople.map((p) => (
-                        <View key={p.id}>
-                          <View style={styles.splitPersonRow}>
-                            <NameAutocompleteInput
-                              value={p.name}
-                              onChangeText={(v) => updateSplitPerson(p.id, 'name', v)}
-                              pastNames={debtHistory.pastNames}
-                              placeholder={tr('home.whoOwesPlaceholder')}
-                              containerStyle={{ flex: 2 }}
-                              inputStyle={[styles.splitInput, { color: tokens.text, borderColor: tokens.border }]}
-                            />
-                            <TextInput
-                              value={p.amount}
-                              onChangeText={(v) => updateSplitPerson(p.id, 'amount', v)}
-                              keyboardType="numeric"
-                              editable={!hasLines(p)}
-                              placeholder={tr('home.howMuchPlaceholder')}
-                              placeholderTextColor={tokens.textMuted}
-                              style={[styles.splitInput, { color: tokens.text, borderColor: tokens.border, flex: 1, opacity: hasLines(p) ? 0.6 : 1 }]}
-                            />
-                            {splitPeople.length > 1 && (
-                              <Pressable onPress={() => setSplitPeople((prev) => prev.filter((x) => x.id !== p.id))} hitSlop={8}>
-                                <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 16 }}>×</Text>
-                              </Pressable>
-                            )}
-                          </View>
-                          <PersonExtras person={p} onChange={(patch) => patchSplitPerson(p.id, patch)} />
-                        </View>
-                      ))}
-                      <Pressable
-                        onPress={() => setSplitPeople((prev) => [...prev, emptySplitPerson()])}
-                        style={[styles.splitAddPersonBtn, { backgroundColor: tokens.cardAlt }]}
-                      >
-                        <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>{tr('home.addPersonBtn')}</Text>
-                      </Pressable>
+                      <SplitPeopleEditor people={splitPeople} onPeople={setSplitPeople} pastNames={debtHistory.pastNames} />
 
                       <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 11.5 }}>{tr('home.splitHint')}</Text>
 
@@ -684,15 +608,6 @@ export function TransactionEditor({
           </View>
         </View>
       </Modal>
-
-      <DebtEditModal
-        debt={editingDebt}
-        onClose={() => setEditingDebt(null)}
-        onChanged={() => {
-          loadDebts();
-          onChanged();
-        }}
-      />
 
       <Modal visible={mergeOffer !== null} transparent animationType="fade" onRequestClose={() => setMergeOffer(null)}>
         <View style={styles.modalOverlay}>

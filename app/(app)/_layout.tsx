@@ -191,12 +191,8 @@ export default function AppLayout() {
           </Link>
 
           {!narrow && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.navLinks}
-              style={styles.navLinksScroll}
-            >
+            // wraps onto more rows at in-between widths so every item stays clickable
+            <View style={styles.navLinks}>
               {navItems.map((item) => {
                 const active = isActive(pathname, item.href);
                 const color = active ? tokens.accentText : tokens.textMuted;
@@ -215,7 +211,7 @@ export default function AppLayout() {
                   </Link>
                 );
               })}
-            </ScrollView>
+            </View>
           )}
         </View>
 
@@ -288,13 +284,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    height: 64,
+    minHeight: 64,
+    paddingVertical: 6,
     borderBottomWidth: 1,
   },
-  navLeft: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  navLeft: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, flexGrow: 1, minWidth: 0 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 0 },
   navLinksScroll: { flexShrink: 1 },
-  navLinks: { flexDirection: 'row', gap: 4, alignItems: 'center' },
+  navLinks: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, alignItems: 'center', flexShrink: 1, minWidth: 0 },
   navLink: {
     flexDirection: 'row',
     alignItems: 'center',

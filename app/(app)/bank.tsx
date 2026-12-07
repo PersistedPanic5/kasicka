@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import { useAppData } from '@/lib/use-app-data';
 import { useLanguage } from '@/lib/language-context';
+import { BankDebtExpenseModal } from '@/components/BankDebtExpenseModal';
 import { BANK_COLUMNS, dayLabel, formatKc, isPlain, syncBank, useBankPending } from '@/lib/bank';
 import { categoryColor } from '@/lib/identity';
 import { MatchSheet, ReviewCard, type BankRow } from '@/components/BankReview';
@@ -58,6 +59,7 @@ export default function Bank() {
 
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [debtRow, setDebtRow] = useState<BankRow | null>(null); // incoming payment → expense with debt
   const [busy, setBusy] = useState(false);
 
   const accountName = useCallback((id: string | null) => accounts.find((a) => a.id === id)?.name ?? '', [accounts]);
@@ -383,9 +385,16 @@ export default function Bank() {
                         options={[{ id: '', name: t('bank.noEvent') }, ...activeEvents.map((e) => ({ id: e.id, name: e.name }))]}
                       />
                     ) : special ? (
-                      <Pressable onPress={() => (r.kind === 'INCOME' ? guarded(() => decide(r, 'IGNORED')) : asExpense(r))}>
-                        <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.semibold, fontSize: 13, textDecorationLine: 'underline' }}>{altLabel(r, t)}</Text>
-                      </Pressable>
+                      <View style={{ gap: 4 }}>
+                        <Pressable onPress={() => (r.kind === 'INCOME' ? guarded(() => decide(r, 'IGNORED')) : asExpense(r))}>
+                          <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.semibold, fontSize: 13, textDecorationLine: 'underline' }}>{altLabel(r, t)}</Text>
+                        </Pressable>
+                        {r.kind === 'INCOME' && (
+                          <Pressable onPress={() => setDebtRow(r)}>
+                            <Text style={{ color: tokens.accent, fontFamily: fontFamily.semibold, fontSize: 13, textDecorationLine: 'underline' }}>{t('bank.createDebtExpense')}</Text>
+                          </Pressable>
+                        )}
+                      </View>
                     ) : null}
                   </View>
                   <Text style={[s.amt, { color: r.amount < 0 ? tokens.text : tokens.greenFg, width: 100, textAlign: 'right' }]}>{formatKc(r.amount)}</Text>
@@ -496,6 +505,11 @@ export default function Bank() {
                       >
                         <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 14 }}>{altLabel(r, t)}</Text>
                       </Pressable>
+                      {r.kind === 'INCOME' && (
+                        <Pressable disabled={busy} onPress={() => setDebtRow(r)} style={[s.act, { borderColor: tokens.accentBorder }]}>
+                          <Text style={{ color: tokens.accent, fontFamily: fontFamily.bold, fontSize: 14 }}>{t('bank.createDebtExpense')}</Text>
+                        </Pressable>
+                      )}
                     </View>
                   )}
                 </Pressable>
@@ -512,6 +526,8 @@ export default function Bank() {
           </Text>
         </Pressable>
       )}
+
+      <BankDebtExpenseModal row={debtRow} onClose={() => setDebtRow(null)} onDone={(m) => { setMsg(m); refreshAll(); }} />
 
       {matchRow && (
         <MatchSheet

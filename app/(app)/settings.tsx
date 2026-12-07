@@ -196,6 +196,9 @@ export default function Settings() {
   const [newAccountNumber, setNewAccountNumber] = useState('');
   const [newAccountBankCode, setNewAccountBankCode] = useState('');
   const [addingAccount, setAddingAccount] = useState(false);
+  // editing an existing account (name, type, bank details)
+  const [editAccId, setEditAccId] = useState<string | null>(null);
+  const [editAcc, setEditAcc] = useState({ name: '', type: 'BANK' as AccountType, prefix: '', number: '', bankCode: '' });
   // Fio token entry — write-only: the value goes to the set_fio_token RPC
   // and is cleared right after; the app can never read a stored token back.
   const [fioEditId, setFioEditId] = useState<string | null>(null);
@@ -330,6 +333,33 @@ export default function Settings() {
     setNewAccountBankCode('');
     setNewAccountType('BANK');
     setAddingAccount(false);
+    load();
+  }
+
+  function startEditAccount(acc: Account) {
+    setEditAccId(acc.id);
+    setEditAcc({
+      name: acc.name,
+      type: acc.account_type,
+      prefix: acc.account_prefix ?? '',
+      number: acc.account_number ?? '',
+      bankCode: acc.bank_code ?? '',
+    });
+  }
+  async function saveEditAccount() {
+    if (!editAccId || !editAcc.name.trim()) return;
+    const cash = editAcc.type === 'CASH';
+    await supabase
+      .from('accounts')
+      .update({
+        name: editAcc.name.trim(),
+        account_type: editAcc.type,
+        account_prefix: cash ? null : editAcc.prefix.trim() || null,
+        account_number: cash ? null : editAcc.number.trim() || null,
+        bank_code: cash ? null : editAcc.bankCode.trim() || null,
+      })
+      .eq('id', editAccId);
+    setEditAccId(null);
     load();
   }
 
@@ -793,6 +823,14 @@ export default function Settings() {
                     </Pressable>
                   )}
                   <Pressable
+                    onPress={() => (editAccId === acc.id ? setEditAccId(null) : startEditAccount(acc))}
+                    style={[styles.smallBtn, { backgroundColor: tokens.cardAlt }]}
+                  >
+                    <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12 }}>
+                      {editAccId === acc.id ? t('common.cancel') : t('common.edit')}
+                    </Text>
+                  </Pressable>
+                  <Pressable
                     onPress={() => toggleAccountActive(acc)}
                     style={[styles.smallBtn, { backgroundColor: tokens.cardAlt }]}
                   >
@@ -801,6 +839,63 @@ export default function Settings() {
                     </Text>
                   </Pressable>
                 </View>
+
+                {editAccId === acc.id && (
+                  <View style={{ width: '100%', marginTop: 10, gap: 8 }}>
+                    <TextInput
+                      value={editAcc.name}
+                      onChangeText={(name) => setEditAcc((p) => ({ ...p, name }))}
+                      placeholder={t('more.accountNamePlaceholder')}
+                      placeholderTextColor={tokens.textMuted}
+                      style={[styles.addInput, { color: tokens.text, borderColor: tokens.border }]}
+                    />
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {accountTypes.map((type) => (
+                        <Pressable
+                          key={type}
+                          onPress={() => setEditAcc((p) => ({ ...p, type }))}
+                          style={[styles.smallBtn, { backgroundColor: editAcc.type === type ? tokens.accent : tokens.cardAlt }]}
+                        >
+                          <Text style={{ color: editAcc.type === type ? tokens.accentText : tokens.text, fontFamily: fontFamily.semibold, fontSize: 12 }}>
+                            {accountTypeLabel[type]}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    {editAcc.type !== 'CASH' && (
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <TextInput
+                          value={editAcc.prefix}
+                          onChangeText={(prefix) => setEditAcc((p) => ({ ...p, prefix }))}
+                          placeholder={t('more.accountPrefixPlaceholder')}
+                          placeholderTextColor={tokens.textMuted}
+                          style={[styles.addInput, { color: tokens.text, borderColor: tokens.border, flex: 1 }]}
+                        />
+                        <TextInput
+                          value={editAcc.number}
+                          onChangeText={(number) => setEditAcc((p) => ({ ...p, number }))}
+                          placeholder={t('more.accountNumberPlaceholder')}
+                          placeholderTextColor={tokens.textMuted}
+                          style={[styles.addInput, { color: tokens.text, borderColor: tokens.border, flex: 2 }]}
+                        />
+                        <TextInput
+                          value={editAcc.bankCode}
+                          onChangeText={(bankCode) => setEditAcc((p) => ({ ...p, bankCode }))}
+                          placeholder={t('more.bankCodePlaceholder')}
+                          placeholderTextColor={tokens.textMuted}
+                          style={[styles.addInput, { color: tokens.text, borderColor: tokens.border, flex: 1 }]}
+                        />
+                      </View>
+                    )}
+                    <Pressable
+                      onPress={saveEditAccount}
+                      disabled={!editAcc.name.trim()}
+                      style={[styles.smallBtn, { backgroundColor: tokens.accent, alignSelf: 'flex-start', opacity: editAcc.name.trim() ? 1 : 0.5 }]}
+                    >
+                      <Text style={{ color: tokens.accentText, fontFamily: fontFamily.bold, fontSize: 12 }}>{t('common.save')}</Text>
+                    </Pressable>
+                  </View>
+                )}
 
                 {acc.account_type !== 'CASH' && acc.account_number && acc.bank_code === '2010' && (
                   <View style={{ width: '100%', marginTop: 10 }}>

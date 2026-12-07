@@ -39,6 +39,16 @@ export function NameAutocompleteInput({
 
   const typed = value.trim().toLowerCase();
   const matches: string[] = [];
+  if (focused && !typed) {
+    // nothing typed yet: offer the most recent people so they can be picked
+    const seen = new Set<string>();
+    for (const name of pastNames) {
+      if (seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      matches.push(name);
+      if (matches.length >= maxSuggestions) break;
+    }
+  }
   if (focused && typed) {
     const seen = new Set<string>();
     // Prefix matches first (Pavel's own example: "Ma" -> "Maty"), then
@@ -67,7 +77,7 @@ export function NameAutocompleteInput({
   }
 
   return (
-    <View style={[styles.container, containerStyle]}>
+    <View style={[styles.container, containerStyle, matches.length > 0 && { zIndex: 1000 }]}>
       <TextInput
         value={value}
         onChangeText={onChangeText}
@@ -80,7 +90,7 @@ export function NameAutocompleteInput({
         style={inputStyle}
       />
       {matches.length > 0 && (
-        <View style={[styles.dropdown, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
+        <View style={[styles.dropdown, { backgroundColor: tokens.bg, borderColor: tokens.border }]}>
           <Text style={[styles.dropdownLabel, { color: tokens.textMuted }]}>{t('home.pastDebtsLabel')}</Text>
           {matches.map((name) => (
             <Pressable
@@ -111,8 +121,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingVertical: 4,
-    zIndex: 50,
-    elevation: 6,
+    zIndex: 1000,
+    elevation: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
   },
   dropdownLabel: {
     fontFamily: fontFamily.medium,

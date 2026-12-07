@@ -43,8 +43,9 @@ export function newSplitPersonId(): string {
   return `split-${Date.now()}-${idCounter}`;
 }
 
+/** A new person starts with one empty priced line — amounts always come from lines. */
 export function emptySplitPerson(): SplitPerson {
-  return { id: newSplitPersonId(), name: '', amount: '', items: [] };
+  return { id: newSplitPersonId(), name: '', amount: '', items: [emptySplitItem()] };
 }
 
 export function emptySplitItem(): SplitItem {
@@ -63,6 +64,27 @@ export function validSplitItems(items: SplitItem[]): { title: string; amount: nu
 /** The amount string a person shows once they have priced lines. */
 export const itemsSum = (items: SplitItem[]): string =>
   (Math.round(validSplitItems(items).reduce((s, i) => s + i.amount, 0) * 100) / 100).toString();
+
+/** Everybody's priced lines added up, named or not (what the panel shows as the total). */
+export function splitItemsTotal(people: SplitPerson[]): number {
+  return Math.round(people.reduce((s, p) => s + Number(itemsSum(p.items)), 0) * 100) / 100;
+}
+
+/**
+ * Adds one line of `title` to every person so that `total` is shared evenly
+ * (odd cents go to the first people). Empty placeholder lines are replaced.
+ */
+export function addEvenShare(people: SplitPerson[], total: number, title: string): SplitPerson[] {
+  const n = people.length;
+  const cents = Math.round(total * 100);
+  if (n === 0 || !(cents > 0)) return people;
+  const base = Math.floor(cents / n);
+  const rest = cents - base * n;
+  return people.map((p, i) => {
+    const items = [...p.items.filter((it) => it.title.trim() || it.amount.trim()), { id: newSplitPersonId(), title, amount: ((base + (i < rest ? 1 : 0)) / 100).toString() }];
+    return { ...p, items, amount: itemsSum(items) };
+  });
+}
 
 export interface ValidSplitPerson {
   name: string;

@@ -5,7 +5,7 @@ import { fontFamily } from '@/lib/theme';
 import { useLanguage } from '@/lib/language-context';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
-import { NameAutocompleteInput } from '@/components/NameAutocompleteInput';
+import { SplitPeopleEditor } from '@/components/SplitPeopleEditor';
 import { ShareModePicker } from '@/components/ShareModePicker';
 import { FilesField, MergeChoice, PersonExtras, hasLines, type MergeKind } from '@/components/DebtExtras';
 import { FILE_ACCEPT, isPdf, uploadReceipt, type StagedFile } from '@/lib/debt-bill';
@@ -60,10 +60,9 @@ export const hasExtras = (e?: Extras) => !!e && !!(e.note.trim() || e.photoPath 
 /** Returns an i18n key when the split can't be saved as typed, else null. Check BEFORE bank_post. */
 export function splitProblem(e: Extras | undefined, amount: number): string | null {
   if (!e?.splitOn || !validSplitPeople(e.people).length) return null;
-  const total = Number(e.total) || 0;
+  const total = splitPeopleSum(e.people); // the sum of the priced lines
   if (total <= 0) return null;
   if (total > amount) return 'home.splitTooBig';
-  if (splitPeopleSum(e.people) > total + 0.01) return 'home.splitOverAllocatedError';
   return groupProblem(e.shareMode, validSplitPeople(e.people));
 }
 
@@ -85,7 +84,7 @@ export async function applyExtras(p: {
     if (err) error = err.message;
   }
   const people = validSplitPeople(e.people);
-  const total = Number(e.total) || 0;
+  const total = splitPeopleSum(e.people);
   if (e.splitOn && people.length && total > 0 && e.shareMode !== 'INDIVIDUAL') {
     const g = await createGroupDebts({
       ownerId: p.ownerId,
@@ -214,7 +213,7 @@ export function SplitFields({
   if (!value.splitOn) {
     return (
       <Pressable
-        onPress={() => onChange({ ...value, splitOn: true, total: value.total || String(amount) })}
+        onPress={() => onChange({ ...value, splitOn: true })}
         style={[s.btn, { borderColor: tokens.border, backgroundColor: tokens.cardAlt }]}
       >
         <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 14 }}>{t('home.splitToggleOn')}</Text>
@@ -222,9 +221,6 @@ export function SplitFields({
     );
   }
 
-  const total = Number(value.total) || 0;
-  const sum = splitPeopleSum(value.people);
-  const remaining = Math.round((total - sum) * 100) / 100;
   const patchPerson = (id: string, patch: Partial<SplitPerson>) =>
     onChange({ ...value, people: value.people.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
   const setPerson = (id: string, field: 'name' | 'amount', v: string) => patchPerson(id, { [field]: v });
@@ -233,14 +229,6 @@ export function SplitFields({
   return (
     <View style={[s.panel, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
       <TextInput
-        value={value.total}
-        onChangeText={(total) => onChange({ ...value, total })}
-        keyboardType="numeric"
-        placeholder={t('home.splitTotalPlaceholder')}
-        placeholderTextColor={tokens.textMuted}
-        style={field}
-      />
-      <TextInput
         value={value.message}
         onChangeText={(message) => onChange({ ...value, message })}
         placeholder={t('home.messagePlaceholder')}
@@ -248,73 +236,31 @@ export function SplitFields({
         style={field}
       />
       <FilesField files={value.files} onFiles={(files) => onChange({ ...value, files })} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <Pressable
-          onPress={() => onChange({ ...value, people: splitEvenly(total, value.people) })}
-          disabled={total <= 0}
-          style={[s.small, { backgroundColor: tokens.cardAlt, opacity: total > 0 ? 1 : 0.5 }]}
-        >
-          <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 13 }}>{t('home.splitEvenlyBtn')}</Text>
-        </Pressable>
-        <Text style={{ color: remaining === 0 ? tokens.greenFg : remaining < 0 ? tokens.coral : tokens.textMuted, fontFamily: fontFamily.semibold, fontSize: 13 }}>
-          {sum} / {total || 0} {t('common.czk')}
-          {remaining > 0 ? ` · ${t('home.splitStillMissing')} ${remaining}` : ''}
-          {remaining < 0 ? ` · ${t('home.splitOverAllocated')} ${Math.abs(remaining)}` : ''}
-        </Text>
-      </View>
-      {value.people.map((p) => {
-        const key = p.name.trim().toLowerCase();
-        const open = history.outstandingByName.get(key);
-        return (
-          <View key={p.id} style={{ gap: 6 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <NameAutocompleteInput
-                value={p.name}
-                onChangeText={(v) => setPerson(p.id, 'name', v)}
-                pastNames={history.pastNames}
-                placeholder={t('home.whoOwesPlaceholder')}
-                containerStyle={{ flex: 2 }}
-                inputStyle={field}
+      <SplitPeopleEditor
+        people={value.people}
+        onPeople={(people) => onChange({ ...value, people })}
+        pastNames={history.pastNames}
+        personFooter={(p) => {
+          const key = p.name.trim().toLowerCase();
+          const open = history.outstandingByName.get(key);
+          if (!open || value.shareMode !== 'INDIVIDUAL') return null;
+          return (
+            <View style={{ gap: 6 }}>
+              <Text style={[s.hint, { color: tokens.textMuted }]}>
+                {t('bank.mergeInto').replace('{name}', open.owed_by_name).replace('{amount}', String(open.amount))}
+              </Text>
+              <MergeChoice
+                compact
+                value={value.kinds[key] ?? (open.breakdown ? 'bill' : 'merge')}
+                onChange={(k) => onChange({ ...value, kinds: { ...value.kinds, [key]: k } })}
               />
-              <TextInput
-                value={p.amount}
-                onChangeText={(v) => setPerson(p.id, 'amount', v)}
-                keyboardType="numeric"
-                editable={!hasLines(p)}
-                placeholder={t('home.howMuchPlaceholder')}
-                placeholderTextColor={tokens.textMuted}
-                style={[...field, { flex: 1, opacity: hasLines(p) ? 0.6 : 1 }]}
-              />
-              {value.people.length > 1 && (
-                <Pressable onPress={() => onChange({ ...value, people: value.people.filter((x) => x.id !== p.id) })} hitSlop={8} style={s.x}>
-                  <Text style={{ color: tokens.coral, fontFamily: fontFamily.bold, fontSize: 18 }}>×</Text>
-                </Pressable>
-              )}
             </View>
-            {value.shareMode === 'INDIVIDUAL' && <PersonExtras person={p} onChange={(patch) => patchPerson(p.id, patch)} />}
-            {open && value.shareMode === 'INDIVIDUAL' && (
-              <View style={{ gap: 6 }}>
-                <Text style={[s.hint, { color: tokens.textMuted }]}>
-                  {t('bank.mergeInto').replace('{name}', open.owed_by_name).replace('{amount}', String(open.amount))}
-                </Text>
-                <MergeChoice
-                  compact
-                  value={value.kinds[key] ?? (open.breakdown ? 'bill' : 'merge')}
-                  onChange={(k) => onChange({ ...value, kinds: { ...value.kinds, [key]: k } })}
-                />
-              </View>
-            )}
-          </View>
-        );
-      })}
-      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-        <Pressable onPress={() => onChange({ ...value, people: [...value.people, emptySplitPerson()] })} style={[s.small, { backgroundColor: tokens.cardAlt }]}>
-          <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 13 }}>{t('home.addPersonBtn')}</Text>
-        </Pressable>
-        <Pressable onPress={() => onChange({ ...value, splitOn: false })} style={s.small}>
-          <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.bold, fontSize: 13 }}>{t('home.splitToggleOff')}</Text>
-        </Pressable>
-      </View>
+          );
+        }}
+      />
+      <Pressable onPress={() => onChange({ ...value, splitOn: false })} style={[s.small, { alignSelf: 'flex-start' }]}>
+        <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.bold, fontSize: 13 }}>{t('home.splitToggleOff')}</Text>
+      </Pressable>
       <ShareModePicker value={value.shareMode} onChange={(shareMode) => onChange({ ...value, shareMode })} />
       <Text style={[s.hint, { color: tokens.textMuted }]}>{t('home.splitHint')}</Text>
     </View>
