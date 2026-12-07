@@ -1,5 +1,5 @@
 // Run: npx tsx lib/bank-import.check.ts   (throws when the parser breaks)
-import { buildRows, detectDateFmt, detectDecimal, guessRoles, parseAmount, parseDate, parseTable, signature } from './bank-import';
+import { buildRows, duplicateRoles, needsCombine, detectDateFmt, detectDecimal, guessRoles, parseAmount, parseDate, parseTable, signature } from './bank-import';
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
@@ -28,4 +28,26 @@ eq(signature(t, true), 'datum|zpráva|částka|měna|typ', 'signature');
 // debit / credit columns
 const d = parseTable('Date,Description,Debit,Credit\n2026-10-01,Shop,12.5,\n2026-10-02,Salary,,100');
 eq(buildRows(d.slice(1), { roles: guessRoles(d[0]), decimal: '.', dateFmt: 'YMD', flip: false }).rows.map((r) => r.amount), [-12.5, 100], 'debit/credit');
+
+// two Text columns keep their names, VS is read, duplicate roles are found, problems say why
+const v = parseTable('Datum;Zpráva;Poznámka;Částka;Variabilní symbol\n01.10.2026;Albert;oběd;-10,00;\n02.10.2026;Marek;splátka;500,00;1000012\nxx;a;b;5;');
+const vr = guessRoles(v[0]);
+eq(vr, ['date', 'text', 'text', 'amount', 'vs'], 'vs role');
+const vb = buildRows(v.slice(1), { roles: vr, decimal: ',', dateFmt: 'DMY', flip: false }, v[0], 2);
+eq(vb.rows.map((r) => r.details), ['Zpráva: Albert · Poznámka: oběd', 'Zpráva: Marek · Poznámka: splátka'], 'named parts');
+eq(vb.rows[1].vs, '1000012', 'vs');
+eq(vb.problems.map((p) => [p.line, p.reason]), [[4, 'date']], 'problems');
+eq(duplicateRoles(['date', 'date', 'amount', 'amount', 'text', 'text', 'ignore', 'ignore']), ['date'], 'duplicate roles');
+eq(buildRows(t.slice(1), { roles, decimal: ',', dateFmt: 'DMY', flip: false }).rows[0].details, '', 'one text column: no details');
+
+// several Amount columns: sum / first minus rest / multiply / average
+const q = parseTable('Datum;Zpráva;Cena;Poplatek\n01.10.2026;A;100,00;2,50\n02.10.2026;B;40,00;');
+const qr = ['date', 'text', 'amount', 'amount'] as const;
+const amt = (combine: 'sum' | 'sub' | 'mul' | 'avg') => buildRows(q.slice(1), { roles: [...qr], decimal: ',', dateFmt: 'DMY', flip: false, combine }).rows.map((r) => r.amount);
+eq(amt('sum'), [102.5, 40], 'sum');
+eq(amt('sub'), [97.5, 40], 'sub');
+eq(amt('mul'), [250, 40], 'mul');
+eq(amt('avg'), [51.25, 40], 'avg');
+eq(needsCombine([...qr]), true, 'needs combine');
+eq(duplicateRoles([...qr]), [], 'amount is not a duplicate');
 console.log('bank-import ok');

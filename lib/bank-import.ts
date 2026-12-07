@@ -5,9 +5,13 @@
  * is the bank_import SQL function (migration 0024).
  */
 
-export type Role = 'ignore' | 'date' | 'text' | 'amount' | 'debit' | 'credit' | 'type' | 'currency' | 'id';
-export const ROLES: Role[] = ['ignore', 'date', 'text', 'amount', 'debit', 'credit', 'type', 'currency', 'id'];
+export type Role = 'ignore' | 'date' | 'text' | 'amount' | 'debit' | 'credit' | 'type' | 'currency' | 'id' | 'vs';
+export const ROLES: Role[] = ['ignore', 'date', 'text', 'amount', 'debit', 'credit', 'type', 'currency', 'id', 'vs'];
 export type DateFmt = 'DMY' | 'MDY' | 'YMD';
+/** What to do when several columns carry a number (Amount / Out / In): add them, first minus the rest, multiply, or average. */
+export type Combine = 'sum' | 'sub' | 'mul' | 'avg';
+export const COMBINES: Combine[] = ['sum', 'sub', 'mul', 'avg'];
+export const NUMERIC_ROLES: Role[] = ['amount', 'debit', 'credit'];
 
 export interface Mapping {
   roles: Role[];
@@ -15,6 +19,8 @@ export interface Mapping {
   dateFmt: DateFmt;
   /** swap in/out (e.g. a card statement where spending is positive) */
   flip: boolean;
+  /** how several Amount (Out, In) columns become one number; missing in older saved layouts = sum */
+  combine?: Combine;
 }
 /** A remembered layout, stored per account in accounts.import_profiles. */
 export interface Profile extends Mapping {
@@ -28,6 +34,14 @@ export interface ImportRow {
   text: string;
   details: string;
   currency: string;
+  /** variable symbol (matches incoming payments to debts) */
+  vs: string;
+}
+/** A data row that could not be turned into a payment. `line` is its 1-based line in the pasted text. */
+export interface Problem {
+  line: number;
+  reason: 'date' | 'amount';
+  cells: string[];
 }
 
 /** Splits csv / tab / semicolon text (quotes respected). The delimiter is whichever of ; tab , is most common in the first line. */
@@ -107,13 +121,14 @@ export function guessRoles(headers: string[]): Role[] {
   const used = new Set<Role>();
   return headers.map((h) => {
     const rules: [Role, RegExp][] = [
+      ['vs', /(variabiln|var\.?\s*symbol|\bvs\b)/i],
       ['id', /(id\s*(pohybu|transakce|transaction)|transaction\s*id|reference|č\.?\s*transakce)/i],
       ['date', /(dat|date)/i],
       ['currency', /(měna|mena|currency|ccy)/i],
       ['debit', /(debit|výdaj|vydaj|odchoz)/i],
       ['credit', /(credit|příjem(?!c)|prijem(?!c)|příchoz|prichoz)/i],
       ['type', /(typ|type)/i],
-      ['amount', /(částka|castka|amount|objem|value|suma|hodnota)/i],
+      ['amount', /(částka|castka|amount|objem|value|suma|hodnota|cena|price)/i],
       ['text', /(zpráva|zprava|poznámk|poznamk|popis|text|message|note|description|název|nazev|protistran|merchant|counterparty|detail|upřesnění)/i],
     ];
     const hit = rules.find(([role, re]) => re.test(h) && (role === 'text' || !used.has(role)));
@@ -122,52 +137,82 @@ export function guessRoles(headers: string[]): Role[] {
   });
 }
 
+/** Non-text roles that more than one column claims (only the first would be used, so the UI blocks it). */
+export const duplicateRoles = (roles: Role[]): Role[] =>
+  [...new Set(roles.filter((r, i) => r !== 'ignore' && r !== 'text' && !NUMERIC_ROLES.includes(r) && roles.indexOf(r) !== i))];
+
+/** Does any numeric role sit on more than one column (so the user must pick how to combine them)? */
+export const needsCombine = (roles: Role[]) => NUMERIC_ROLES.some((r) => roles.filter((x) => x === r).length > 1);
+
+/** The numbers of the given columns as one: blanks are ignored, null when no column holds a number. */
+function combineNumbers(r: string[], cols: number[], m: Mapping): number | null {
+  const v = cols.map((i) => parseAmount(r[i], m.decimal)).filter((x): x is number => x !== null);
+  if (!v.length) return null;
+  switch (m.combine ?? 'sum') {
+    case 'sub': return v.slice(1).reduce((a, b) => a - b, v[0]);
+    case 'mul': return v.reduce((a, b) => a * b, 1);
+    case 'avg': return v.reduce((a, b) => a + b, 0) / v.length;
+    default: return v.reduce((a, b) => a + b, 0);
+  }
+}
+
 /**
  * Applies the mapping to the data rows. Rows without a readable date or a
- * non-zero amount (totals, notes, blank lines) are counted as skipped.
+ * non-zero amount (totals, notes, blank lines) are returned in `problems`.
  * Identical rows within one file get #1, #2… so two same coffees on a day
  * both import, yet importing the same file again adds nothing.
+ * `names` = the column names; several Amount columns are combined as `m.combine`; with 2+ Text columns each part of the note is
+ * written "Name: value" so you can tell them apart later.
  */
-export function buildRows(data: string[][], m: Mapping): { rows: ImportRow[]; skipped: number } {
+export function buildRows(
+  data: string[][],
+  m: Mapping,
+  names: string[] = [],
+  firstLine = 1,
+): { rows: ImportRow[]; skipped: number; problems: Problem[] } {
   const col = (r: Role) => m.roles.indexOf(r);
   const textCols = m.roles.map((r, i) => (r === 'text' ? i : -1)).filter((i) => i >= 0);
-  const [cDate, cAmt, cDeb, cCre, cType, cCur, cId] = (['date', 'amount', 'debit', 'credit', 'type', 'currency', 'id'] as Role[]).map(col);
+  const cols = (r: Role) => m.roles.map((x, i) => (x === r ? i : -1)).filter((i) => i >= 0);
+  const [cDate, cType, cCur, cId, cVs] = (['date', 'type', 'currency', 'id', 'vs'] as Role[]).map(col);
+  const [amtCols, debCols, creCols] = [cols('amount'), cols('debit'), cols('credit')];
   const seen = new Map<string, number>();
   const rows: ImportRow[] = [];
-  let skipped = 0;
-  for (const r of data) {
+  const problems: Problem[] = [];
+  data.forEach((r, line) => {
     const date = cDate >= 0 ? parseDate(r[cDate], m.dateFmt) : null;
     let amount: number | null = null;
-    if (cAmt >= 0) {
-      const v = parseAmount(r[cAmt], m.decimal);
+    if (amtCols.length) {
+      const v = combineNumbers(r, amtCols, m);
       amount = v === null ? null : cType >= 0 ? (typeIsOut(r[cType]) ? -Math.abs(v) : Math.abs(v)) : v;
-    } else if (cDeb >= 0 || cCre >= 0) {
-      const out = cDeb >= 0 ? parseAmount(r[cDeb], m.decimal) ?? 0 : 0;
-      const inn = cCre >= 0 ? parseAmount(r[cCre], m.decimal) ?? 0 : 0;
+    } else if (debCols.length || creCols.length) {
+      const out = debCols.length ? combineNumbers(r, debCols, m) ?? 0 : 0;
+      const inn = creCols.length ? combineNumbers(r, creCols, m) ?? 0 : 0;
       amount = Math.abs(inn) - Math.abs(out);
     }
     if (!date || !amount) {
-      skipped++;
-      continue;
+      problems.push({ line: firstLine + line, reason: date ? 'amount' : 'date', cells: r });
+      return;
     }
     if (m.flip) amount = -amount;
     amount = Math.round(amount * 100) / 100;
-    const texts = textCols.map((i) => r[i]).filter(Boolean);
-    const text = texts[0] ?? '';
+    const parts = textCols.filter((i) => r[i]);
+    const text = parts.length ? r[parts[0]] : '';
     const bankId = cId >= 0 ? r[cId] : '';
-    const key = `${date}|${amount}|${texts.join('|').slice(0, 80)}`;
+    const key = `${date}|${amount}|${parts.map((i) => r[i]).join('|').slice(0, 80)}`;
     const n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
     rows.push({
-      id: bankId ? `id:${bankId}` : `imp:${key}#${n}`,
+      // the bank's own id is stored as is, so it also matches the same movement synced from Fio
+      id: bankId || `imp:${key}#${n}`,
       date,
       amount,
       text,
-      details: texts.slice(1).join(' · '),
-      currency: cCur >= 0 ? r[cCur].toUpperCase() : '',
+      details: parts.length > 1 ? parts.map((i) => `${names[i] || `#${i + 1}`}: ${r[i]}`).join(' · ') : '',
+      currency: cCur >= 0 ? r[cCur].toUpperCase().trim() : '',
+      vs: cVs >= 0 ? r[cVs].trim() : '',
     });
-  }
-  return { rows, skipped };
+  });
+  return { rows, skipped: problems.length, problems };
 }
 
 /** Same header text (or same column count when there is no header) = same layout. */

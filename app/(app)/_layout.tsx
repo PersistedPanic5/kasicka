@@ -161,7 +161,7 @@ export default function AppLayout() {
           { borderBottomColor: tokens.border, paddingHorizontal: narrow ? 14 : 32 },
         ]}
       >
-        <View style={[styles.navLeft, { gap: narrow ? 12 : 36 }]}>
+        <View style={[styles.navLeft, { gap: narrow ? 12 : 24 }]}>
           {narrow && (
             <Pressable
               onPress={() => setMenuOpen((v) => !v)}
@@ -216,6 +216,17 @@ export default function AppLayout() {
         </View>
 
         <View style={styles.navRight}>
+          <Link href="/(app)/help" asChild>
+            <Pressable
+              style={StyleSheet.flatten([
+                styles.iconBtn,
+                { backgroundColor: isActive(pathname, '/(app)/help') ? tokens.accent : tokens.card, borderColor: tokens.border },
+              ])}
+              accessibilityLabel={t('nav.help')}
+            >
+              <Text style={{ color: isActive(pathname, '/(app)/help') ? tokens.accentText : tokens.text, fontFamily: fontFamily.extrabold, fontSize: 15 }}>?</Text>
+            </Pressable>
+          </Link>
           <Link href="/(mobile)" asChild>
             <Pressable
               style={StyleSheet.flatten([
@@ -296,7 +307,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 13,
+    paddingHorizontal: 11,
     paddingVertical: 8,
     borderRadius: 10,
     overflow: 'hidden',
