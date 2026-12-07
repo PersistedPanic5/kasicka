@@ -35,7 +35,8 @@ const FORMATS: { id: DateFmt; label: string }[] = [
   { id: 'YMD', label: '2026-12-31' },
 ];
 
-type Row = ImportRow & { on: boolean; flag?: 'same' | 'maybe' };
+/** flag: same = already there, maybe = looks like a duplicate, changed = same bank id but another amount/date (can be overwritten), locked = changed but already saved (stays) */
+type Row = ImportRow & { on: boolean; flag?: 'same' | 'maybe' | 'changed' | 'locked'; old?: { amount: number; date: string } };
 type Rate = Awaited<ReturnType<typeof ensureRate>>['rate'];
 const PAGE = 50;
 
@@ -54,7 +55,7 @@ const shift = (iso: string, days: number) => new Date(Date.parse(iso) + days * 8
  * Import a bank statement the app has never seen: paste text or pick a csv,
  * then mark what each column is (Date, Amount, Text, …). The layout is
  * remembered per account (by header text), so next month it is one click.
- * Rows go to the Bank inbox through bank_import (migration 0025).
+ * Rows go to the Bank inbox through bank_import (migrations 0025, 0026).
  * Steps: input → map → check (errors, unknown currencies, duplicates) →
  * optional review (edit any cell) → import.
  */
@@ -168,8 +169,8 @@ export function BankImportModal({
     const [prof, have, manual] = await Promise.all([
       supabase.from('profile').select('tracked_currencies, active_currencies').eq('id', user?.id ?? '').maybeSingle(),
       lo
-        ? all<{ movement_id: string; booked_date: string; amount: number }>((f, to) =>
-            supabase.from('bank_transactions').select('movement_id, booked_date, amount').eq('account_id', acc.id).gte('booked_date', lo).lte('booked_date', hi).range(f, to),
+        ? all<{ movement_id: string; booked_date: string; amount: number; status: string }>((f, to) =>
+            supabase.from('bank_transactions').select('movement_id, booked_date, amount, status').eq('account_id', acc.id).gte('booked_date', lo).lte('booked_date', hi).range(f, to),
           )
         : [],
       lo
@@ -190,19 +191,36 @@ export function BankImportModal({
     setTracked(prof.data?.tracked_currencies ?? []);
     setActive(prof.data?.active_currencies ?? []);
 
-    // already in the inbox: same id = certainly the same payment; same day + amount = probably
+    // foreign rows are compared in CZK, so look their rates up first
+    const missing = new Set<number>();
+    const inCzk = new Map<number, number>();
+    for (let i = 0; i < list.length; i++) {
+      if (!foreign(list[i])) continue;
+      const rate = await rateFor(list[i].currency, list[i].date);
+      if (!rate) missing.add(i);
+      else inCzk.set(i, (list[i].amount < 0 ? -1 : 1) * toCzk(Math.abs(list[i].amount), rate));
+    }
+
+    // already in the inbox: same id = the same payment (maybe with a different amount or date — then you choose
+    // to overwrite or ignore); same day + amount without the same id = probably a duplicate
     const ids = new Set(list.map((r) => r.id));
     const left = new Map<string, number>();
     for (const h of have) if (!ids.has(h.movement_id)) left.set(`${h.booked_date}|${Number(h.amount)}`, (left.get(`${h.booked_date}|${Number(h.amount)}`) ?? 0) + 1);
-    const have_ = new Set(have.map((h) => h.movement_id));
-    const next = list.map((r): Row => {
+    const haveBy = new Map(have.map((h) => [h.movement_id, h]));
+    const next = list.map((r, i): Row => {
       let flag: Row['flag'];
-      if (have_.has(r.id)) flag = 'same';
-      else if (!foreign(r) && (left.get(`${r.date}|${r.amount}`) ?? 0) > 0) {
+      let old: Row['old'];
+      const h = haveBy.get(r.id);
+      if (h) {
+        const now = foreign(r) ? inCzk.get(i) : r.amount;
+        const differs = now !== undefined && (Math.abs(Number(h.amount) - now) > 0.005 || h.booked_date !== r.date);
+        flag = !differs ? 'same' : h.status === 'NEW' || h.status === 'IGNORED' ? 'changed' : 'locked';
+        old = { amount: Number(h.amount), date: h.booked_date };
+      } else if (!foreign(r) && (left.get(`${r.date}|${r.amount}`) ?? 0) > 0) {
         left.set(`${r.date}|${r.amount}`, left.get(`${r.date}|${r.amount}`)! - 1);
         flag = 'maybe';
       }
-      return { ...r, flag, on: first ? !flag : r.on };
+      return { ...r, flag, old, on: first ? !flag : r.on && flag !== 'locked' };
     });
 
     // "Is this the one you entered?" candidates (same rule as the bank_import function)
@@ -210,8 +228,6 @@ export function BankImportModal({
       next.filter((r) => r.on && manual.some((m) => Number(m.amount) === Math.abs(r.amount) && m.type === (r.amount < 0 ? 'EXPENSE' : 'INCOME') && Math.abs(Date.parse(m.transaction_date) - Date.parse(r.date)) <= 3 * 86400000)).length,
     );
 
-    const missing = new Set<number>();
-    for (let i = 0; i < next.length; i++) if (foreign(next[i]) && !(await rateFor(next[i].currency, next[i].date))) missing.add(i);
     setNoRate(missing);
     setRows(next);
     setChecking(false);
@@ -237,10 +253,13 @@ export function BankImportModal({
   }
 
   const edit = (i: number, patch: Partial<Row>) => setRows((p) => p.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const pick = rows.filter((r, i) => r.on && !noRate.has(i));
+  const pick = rows.filter((r, i) => r.on && r.flag !== 'locked' && !noRate.has(i));
   const untracked = [...new Set(rows.filter((r) => r.on && foreign(r)).map((r) => r.currency))].filter((c) => !tracked.includes(c));
   const same = rows.filter((r) => r.flag === 'same').length;
   const maybe = rows.filter((r) => r.flag === 'maybe').length;
+  const changed = rows.filter((r) => r.flag === 'changed');
+  const locked = rows.filter((r) => r.flag === 'locked').length;
+  const setChanged = (on: boolean) => setRows((p) => p.map((r) => (r.flag === 'changed' ? { ...r, on } : r)));
   const lost = rows.filter((r, i) => r.on && noRate.has(i)).length;
   const shown = rows.map((r, i) => [r, i] as const).filter(([r, i]) => !onlyFlagged || r.flag || noRate.has(i) || !r.on);
   const withVs = rows.filter((r) => r.on && r.vs && r.amount > 0).length;
@@ -251,8 +270,10 @@ export function BankImportModal({
     setError(null);
     // foreign-currency rows are stored in CZK at the ČNB rate of their day (same as Record expense)
     const send: ImportRow[] = [];
+    const fixes: ImportRow[] = []; // same bank id, other amount/date: overwritten when you chose so
     let missing = 0;
-    for (const { on, flag, ...r } of rows.filter((x) => x.on)) {
+    for (const { on, flag, old, ...r } of rows.filter((x) => x.on && x.flag !== 'locked')) {
+      const out = flag === 'changed' ? fixes : send;
       if (r.currency && r.currency !== 'CZK') {
         const rate = await rateFor(r.currency, r.date);
         const czk = rate ? toCzk(Math.abs(r.amount), rate) : NaN;
@@ -261,17 +282,27 @@ export function BankImportModal({
           continue;
         }
         const was = `${Math.abs(r.amount)} ${r.currency}`;
-        send.push({ ...r, amount: r.amount < 0 ? -czk : czk, details: [r.details, was].filter(Boolean).join(' · ') });
-      } else send.push(r);
+        out.push({ ...r, amount: r.amount < 0 ? -czk : czk, details: [r.details, was].filter(Boolean).join(' · ') });
+      } else out.push(r);
     }
     let added = 0;
+    const batch = crypto.randomUUID(); // one id for all chunks, so the whole import can be undone (migration 0026)
     for (let i = 0; i < send.length; i += 500) {
-      const { data: n, error: err } = await supabase.rpc('bank_import', { p_account_id: acc.id, p_rows: send.slice(i, i + 500) });
+      const { data: n, error: err } = await supabase.rpc('bank_import', { p_account_id: acc.id, p_rows: send.slice(i, i + 500), p_batch: batch });
       if (err) {
         setBusy(false);
         return setError(t('bankImport.failed'));
       }
       added += Number(n ?? 0);
+    }
+    let fixed = 0;
+    for (let i = 0; i < fixes.length; i += 500) {
+      const { data: n, error: err } = await supabase.rpc('bank_import_overwrite', { p_account_id: acc.id, p_rows: fixes.slice(i, i + 500) });
+      if (err) {
+        setBusy(false);
+        return setError(t('bankImport.failed'));
+      }
+      fixed += Number(n ?? 0);
     }
     if (remember && hasCols) {
       const profile: Profile = { signature: signature(table, hasHeader), hasHeader, roles, decimal, dateFmt, flip, combine };
@@ -279,7 +310,7 @@ export function BankImportModal({
       await supabase.from('accounts').update({ import_profiles: [...others, profile].slice(-5) }).eq('id', acc.id);
     }
     setBusy(false);
-    const note = missing ? ` ${t('bankImport.noRate').replace('{n}', String(missing))}` : '';
+    const note = (missing ? ` ${t('bankImport.noRate').replace('{n}', String(missing))}` : '') + (fixed ? ` ${t('bankImport.overwritten').replace('{n}', String(fixed))}` : '');
     onDone(
       t('bankImport.done')
         .replace('{n}', String(added))
@@ -447,6 +478,7 @@ export function BankImportModal({
                 {!checking && (
                   <>
                     <Line tone="ok" text={t('bankImport.chkReady').replace('{n}', String(pick.length))} />
+                    <Line tone="info" text={t('bankImport.chkSplit').replace('{o}', String(pick.filter((r) => r.amount < 0).length)).replace('{i}', String(pick.filter((r) => r.amount > 0).length))} />
                     {problems.length > 0 && (
                       <Line tone="warn" text={t('bankImport.chkProblems').replace('{n}', String(problems.length))}>
                         {problems.slice(0, 4).map((p) => (
@@ -468,6 +500,21 @@ export function BankImportModal({
                       </Line>
                     )}
                     {lost > 0 && <Line tone="bad" text={t('bankImport.chkNoRate').replace('{n}', String(lost))} />}
+                    {changed.length > 0 && (
+                      <Line tone="warn" text={t('bankImport.chkChanged').replace('{n}', String(changed.length))}>
+                        {changed.slice(0, 3).map((r, k) => (
+                          <Text key={k} numberOfLines={1} style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 12 }}>
+                            {r.text || r.id}: {r.old?.amount.toLocaleString('cs-CZ')} → {r.amount.toLocaleString('cs-CZ')} {r.currency}
+                            {r.old?.date !== r.date ? ` · ${r.old?.date} → ${r.date}` : ''}
+                          </Text>
+                        ))}
+                        <View style={s.wrap}>
+                          <Chip on={changed.every((r) => r.on)} label={t('bankImport.overwrite').replace('{n}', String(changed.length))} onPress={() => setChanged(true)} />
+                          <Chip on={changed.every((r) => !r.on)} label={t('bankImport.keepOld')} onPress={() => setChanged(false)} />
+                        </View>
+                      </Line>
+                    )}
+                    {locked > 0 && <Line tone="info" text={t('bankImport.chkLocked').replace('{n}', String(locked))} />}
                     {same + maybe > 0 && (
                       <Line tone="warn" text={t('bankImport.chkDup').replace('{a}', String(same)).replace('{b}', String(maybe))} />
                     )}
@@ -514,7 +561,7 @@ export function BankImportModal({
                         <Cell value={r.currency} style={COLS[5]} onCommit={(v) => edit(i, { currency: v.toUpperCase().trim() })} />
                         <Cell value={r.vs} style={COLS[6]} onCommit={(v) => edit(i, { vs: v.trim() })} />
                         <Text style={[{ fontFamily: fontFamily.semibold, fontSize: 11.5, color: noRate.has(i) ? tokens.coral : tokens.amberFg }, COLS[7]]}>
-                          {noRate.has(i) ? t('bankImport.flagRate') : r.flag === 'same' ? t('bankImport.flagSame') : r.flag === 'maybe' ? t('bankImport.flagMaybe') : ''}
+                          {noRate.has(i) ? t('bankImport.flagRate') : r.flag === 'same' ? t('bankImport.flagSame') : r.flag === 'maybe' ? t('bankImport.flagMaybe') : r.flag === 'changed' ? t('bankImport.flagChanged') : r.flag === 'locked' ? t('bankImport.flagLocked') : ''}
                         </Text>
                       </View>
                     ))}

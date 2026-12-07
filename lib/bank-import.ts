@@ -122,12 +122,13 @@ export function guessRoles(headers: string[]): Role[] {
   return headers.map((h) => {
     const rules: [Role, RegExp][] = [
       ['vs', /(variabiln|var\.?\s*symbol|\bvs\b)/i],
-      ['id', /(id\s*(pohybu|transakce|transaction)|transaction\s*id|reference|č\.?\s*transakce)/i],
+      ['id', /(id\s*(pohybu|transakce|transaction)|transaction\s*id|refer|č\.?\s*transakce)/i],
       ['date', /(dat|date)/i],
       ['currency', /(měna|mena|currency|ccy)/i],
       ['debit', /(debit|výdaj|vydaj|odchoz)/i],
       ['credit', /(credit|příjem(?!c)|prijem(?!c)|příchoz|prichoz)/i],
-      ['type', /(typ|type)/i],
+      // "Typ úhrady" (payment type: card payment, transfer…) is NOT in/out — only a direction column is
+      ['type', /(směr|smer|direction|debit\s*\/\s*credit|dbcr|cr\/dr|^\s*(typ|type)\s*$)/i],
       ['amount', /(částka|castka|amount|objem|value|suma|hodnota|cena|price)/i],
       ['text', /(zpráva|zprava|poznámk|poznamk|popis|text|message|note|description|název|nazev|protistran|merchant|counterparty|detail|upřesnění)/i],
     ];
@@ -183,7 +184,8 @@ export function buildRows(
     let amount: number | null = null;
     if (amtCols.length) {
       const v = combineNumbers(r, amtCols, m);
-      amount = v === null ? null : cType >= 0 ? (typeIsOut(r[cType]) ? -Math.abs(v) : Math.abs(v)) : v;
+      // a sign written in the amount wins; the In/out column only decides for unsigned amounts
+      amount = v === null ? null : cType >= 0 && v >= 0 ? (typeIsOut(r[cType]) ? -v : v) : v;
     } else if (debCols.length || creCols.length) {
       const out = debCols.length ? combineNumbers(r, debCols, m) ?? 0 : 0;
       const inn = creCols.length ? combineNumbers(r, creCols, m) ?? 0 : 0;

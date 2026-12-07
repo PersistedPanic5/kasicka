@@ -50,4 +50,14 @@ eq(amt('mul'), [250, 40], 'mul');
 eq(amt('avg'), [51.25, 40], 'avg');
 eq(needsCombine([...qr]), true, 'needs combine');
 eq(duplicateRoles([...qr]), [], 'amount is not a duplicate');
+
+// Air Bank: "Typ úhrady" is a payment type, "Směr úhrady" the direction; amounts are already signed
+const ab = parseTable('Datum provedení;Směr úhrady;Typ úhrady;Částka v měně účtu\n06/12/2026;Odchozí;Platba kartou;-199\n05/12/2026;Odchozí;Odchozí úhrada;-4504,97\n07/12/2026;Příchozí;Příchozí úhrada;1000');
+const abRoles = guessRoles(ab[0]);
+eq(abRoles, ['date', 'type', 'ignore', 'amount'], 'air bank roles');
+eq(buildRows(ab.slice(1), { roles: abRoles, decimal: ',', dateFmt: 'DMY', flip: false }).rows.map((r) => r.amount), [-199, -4504.97, 1000], 'signed amounts win');
+// unsigned amount + direction column still works
+const un = buildRows(parseTable('Datum;Směr;Částka\n01.10.2026;Odchozí;50\n02.10.2026;Příchozí;70').slice(1), { roles: ['date', 'type', 'amount'], decimal: ',', dateFmt: 'DMY', flip: false });
+eq(un.rows.map((r) => r.amount), [-50, 70], 'unsigned + direction');
+eq(guessRoles(['Referenční číslo', 'Reference']), ['id', 'ignore'], 'reference id');
 console.log('bank-import ok');

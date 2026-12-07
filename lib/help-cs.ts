@@ -184,6 +184,8 @@ export const HELP_CS: HelpDoc = {
         { t: 'legend', x: ['Upravte libovolnou buňku; červený okraj znamená nečitelnou hodnotu.', 'Jen řádky, na které se vyplatí podívat.', 'Klepnutím do buňky ji změníte.', 'Importovat — nebo **Zpět** na kontrolu.'] },
         { t: 'h', x: 'Duplicity a dluhy' },
         { t: 'p', x: 'Import stejného souboru podruhé nic nepřidá. Řádek „už tam je“, když se shoduje ID transakce z banky (u Fio „ID pohybu“), nebo — bez sloupce ID — když je stejné datum, částka i text. Řádek se stejným dnem a částkou jako platba, která už na účtu je, se označí jako **možná duplicita** a vypne se; v kroku úprav ho zapnete, pokud jde o skutečnou druhou platbu. Platby zadané ručně se nikdy nepřeskakují — Banka se zeptá „Je to ta, kterou jste zadali?“.' },
+        { t: 'p', x: 'Pokud se stejné ID z banky najde znovu s jinou částkou nebo datem (třeba když bylo poprvé špatně znaménko), kontrola řádky vypíše a zeptá se: **Přepsat**, nebo **Ignorovat** a ponechat stávající. Přepsat jdou jen řádky, které ještě čekají v Bance — už uložené zůstanou, jak jsou.' },
+        { t: 'p', x: '**Udělali jste chybu?** Po dobu 7 dní po importu ukazuje stránka Banka **Nedávné importy** s tlačítkem **Vrátit import**. Odstraní řádky, které ještě čekají v Bance, a znovu otevře dluhy, které import vyrovnal; už uložené řádky zůstanou. Pak importujte znovu se správným rozložením.' },
         { t: 'p', x: 'Má-li výpis sloupec s variabilním symbolem, označte ho **Variabilní symbol**: příchozí platba se symbolem otevřeného dluhu (a částkou aspoň jako dluh) ten dluh vyrovná, stejně jako propojení s Fio.' },
       ],
     },

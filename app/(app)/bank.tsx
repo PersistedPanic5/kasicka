@@ -9,6 +9,7 @@ import { useAppData } from '@/lib/use-app-data';
 import { useLanguage } from '@/lib/language-context';
 import { BankDebtExpenseModal } from '@/components/BankDebtExpenseModal';
 import { BankImportModal } from '@/components/BankImportModal';
+import { ImportHistory } from '@/components/ImportHistory';
 import { BANK_COLUMNS, dayLabel, formatKc, isPlain, syncBank, useBankPending } from '@/lib/bank';
 import { categoryColor } from '@/lib/identity';
 import { MatchSheet, ReviewCard, type BankRow } from '@/components/BankReview';
@@ -62,6 +63,7 @@ export default function Bank() {
   const [msg, setMsg] = useState<string | null>(null);
   const [debtRow, setDebtRow] = useState<BankRow | null>(null); // incoming payment → expense with debt
   const [importing, setImporting] = useState(false);
+  const [importsVersion, setImportsVersion] = useState(0);
   const [busy, setBusy] = useState(false);
 
   const accountName = useCallback((id: string | null) => accounts.find((a) => a.id === id)?.name ?? '', [accounts]);
@@ -311,6 +313,7 @@ export default function Bank() {
           ))}
         </View>
         {msg && <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 13 }}>{msg}</Text>}
+        <ImportHistory accounts={accounts} version={importsVersion} onUndone={(m) => { setMsg(m); refreshAll(); }} />
 
         {!loading && !pending.enabled && (
           <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 14, lineHeight: 20 }}>{t('bank.noInboxAccount')}</Text>
@@ -537,7 +540,7 @@ export default function Bank() {
       )}
 
       {importing && (
-        <BankImportModal accounts={accounts.filter((a) => a.account_type !== 'CASH')} onClose={() => setImporting(false)} onDone={(m) => { setMsg(m); refreshAll(); }} />
+        <BankImportModal accounts={accounts.filter((a) => a.account_type !== 'CASH')} onClose={() => setImporting(false)} onDone={(m) => { setMsg(m); refreshAll(); setImportsVersion((v) => v + 1); }} />
       )}
       <BankDebtExpenseModal row={debtRow} onClose={() => setDebtRow(null)} onDone={(m) => { setMsg(m); refreshAll(); }} />
 

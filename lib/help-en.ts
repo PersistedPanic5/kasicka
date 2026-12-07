@@ -184,6 +184,8 @@ export const HELP_EN: HelpDoc = {
         { t: 'legend', x: ['Edit any cell; a red border means the value can’t be read.', 'Only rows that need a look.', 'Click a cell to change it.', 'Import — or **Back** to the check.'] },
         { t: 'h', x: 'Duplicates and debts' },
         { t: 'p', x: 'Importing the same file twice adds nothing. A row is “already there” when the bank’s transaction ID (Fio’s “ID pohybu”) matches, or — without an ID column — when date, amount and text are identical. A row with the same day and amount as a payment already in the account is marked a **possible duplicate** and switched off; switch it on in the edit step if it is a genuine second payment. Payments you typed by hand are never skipped — the Bank inbox asks “Is this the one you entered?”.' },
+        { t: 'p', x: 'If the same bank ID is found again with another amount or date (for example the sign was wrong the first time), the check step lists the rows and asks: **Overwrite** them or **Ignore** and keep what is there. Only rows still waiting in the inbox can be overwritten — rows you already saved stay as they are.' },
+        { t: 'p', x: '**Made a mistake?** For 7 days after an import, the Bank page shows **Recent imports** with **Undo import**. It removes the rows still waiting in the inbox and re-opens any debts that import settled; rows you already saved stay. Then import again with the right layout.' },
         { t: 'p', x: 'If a statement has a variable symbol column, mark it **Variable symbol**: an incoming payment with the symbol of an open debt (paying at least its amount) settles that debt, the same way the Fio connection does.' },
       ],
     },
