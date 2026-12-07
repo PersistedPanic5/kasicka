@@ -1,13 +1,13 @@
-import { createElement, useEffect, useState } from 'react';
+import { createElement, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme-context';
 import { fontFamily } from '@/lib/theme';
 import { useLanguage } from '@/lib/language-context';
 import { supabase } from '@/lib/supabase';
 import { syncBank } from '@/lib/bank';
+import { MerchantRules } from '@/components/MerchantRules';
 import type { Account } from '@/types/database';
 
-type Rule = { id: string; match_key: string; uses: number; categories: { name: string } | null };
 const MINUTES: (10 | 15 | 60)[] = [10, 15, 60];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -22,16 +22,6 @@ export function BankModeSettings({ account, onChanged }: { account: Account; onC
   const { t } = useLanguage();
   const inbox = account.entry_mode === 'BANK_INBOX';
   const [error, setError] = useState<string | null>(null);
-  const [rules, setRules] = useState<Rule[] | null>(null);
-  const [ruleCount, setRuleCount] = useState(0);
-  const [showRules, setShowRules] = useState(false);
-
-  useEffect(() => {
-    supabase
-      .from('bank_rules')
-      .select('id', { count: 'exact', head: true })
-      .then(({ count }) => setRuleCount(count ?? 0));
-  }, [showRules]);
 
   async function save(patch: Partial<Account>) {
     setError(null);
@@ -50,14 +40,6 @@ export function BankModeSettings({ account, onChanged }: { account: Account; onC
         : { entry_mode: mode },
     );
     if (ok && mode === 'BANK_INBOX') syncBank().then(onChanged); // fill the inbox right away
-  }
-
-  async function toggleRules() {
-    if (!showRules) {
-      const { data } = await supabase.from('bank_rules').select('id, match_key, uses, categories(name)').order('uses', { ascending: false });
-      setRules((data ?? []) as unknown as Rule[]);
-    }
-    setShowRules(!showRules);
   }
 
   const Option = ({ mode, title, body }: { mode: 'MANUAL' | 'BANK_INBOX'; title: string; body: string }) => {
@@ -151,32 +133,7 @@ export function BankModeSettings({ account, onChanged }: { account: Account; onC
           <Text style={hint}>{t('more.notifyPushHint')}</Text>
           <Toggle on={account.bank_notify_daily} label={t('more.notifyDaily')} onPress={() => save({ bank_notify_daily: !account.bank_notify_daily })} />
 
-          <Pressable onPress={toggleRules} style={[s.rulesBtn, { borderColor: tokens.border }]}>
-            <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 13 }}>{t('more.rulesBtn').replace('{n}', String(ruleCount))}</Text>
-          </Pressable>
-          {showRules && (
-            <View style={{ gap: 6 }}>
-              <Text style={hint}>{t('more.rulesHint')}</Text>
-              {rules?.length === 0 && <Text style={hint}>{t('more.rulesEmpty')}</Text>}
-              {rules?.map((r) => (
-                <View key={r.id} style={[s.ruleRow, { borderColor: tokens.border, backgroundColor: tokens.cardAlt }]}>
-                  <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 13, flex: 1 }}>
-                    {r.match_key} → {r.categories?.name ?? '—'} ({r.uses}×)
-                  </Text>
-                  <Pressable
-                    onPress={async () => {
-                      await supabase.from('bank_rules').delete().eq('id', r.id);
-                      setRules((p) => (p ?? []).filter((x) => x.id !== r.id));
-                      setRuleCount((n) => Math.max(0, n - 1));
-                    }}
-                    style={s.forget}
-                  >
-                    <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.bold, fontSize: 12 }}>{t('more.rulesForget')}</Text>
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          )}
+          <MerchantRules />
         </>
       )}
       {error && <Text style={{ color: tokens.coral, fontFamily: fontFamily.semibold, fontSize: 12.5 }}>{error}</Text>}
@@ -195,7 +152,4 @@ const s = StyleSheet.create({
   chip: { height: 44, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  rulesBtn: { alignSelf: 'flex-start', height: 44, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
-  ruleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 10, paddingLeft: 12, paddingRight: 4, minHeight: 44 },
-  forget: { minWidth: 44, height: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
 });

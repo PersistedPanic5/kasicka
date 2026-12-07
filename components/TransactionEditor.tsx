@@ -392,7 +392,7 @@ export function TransactionEditor({
                   {label(tr('transactions.categoryLabel'))}
                   <View style={styles.chipRow}>
                     {categories.map((cat, i) =>
-                      chip(cat.id, cat.name, categoryId === cat.id, () => setCategoryId(cat.id), { dot: categoryColor(i, tokens) })
+                      chip(cat.id, cat.name, categoryId === cat.id, () => setCategoryId(tx.type === 'INCOME' && categoryId === cat.id ? null : cat.id), { dot: categoryColor(i, tokens) })
                     )}
                   </View>
                 </>

@@ -217,6 +217,12 @@ export function buildRows(
   return { rows, skipped: problems.length, problems };
 }
 
+/** The merchant key bank_rules are filed under — same cleanup as the bank_import SQL function (0024): drop "Nákup:" and trailing numbers, first two words. */
+export function merchantKey(text: string): string {
+  const t = text.replace(/\s+/g, ' ').trim().replace(/^(Nákup|Nakup|Platba kartou|Online platba)\s*:\s*/i, '').replace(/(\s+\d+)+$/, '').trim() || 'Bank payment';
+  return t.slice(0, 80).toLowerCase().split(/[^\p{L}]+/u).filter(Boolean).slice(0, 2).join(' ');
+}
+
 /** Same header text (or same column count when there is no header) = same layout. */
 export const signature = (data: string[][], hasHeader: boolean) =>
   hasHeader ? data[0].map((h) => h.toLowerCase()).join('|') : `#${data[0]?.length ?? 0}`;

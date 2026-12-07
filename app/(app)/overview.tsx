@@ -183,9 +183,11 @@ export default function Overview() {
       if (row.type === 'EXPENSE') {
         spent += row.amount;
         if (row.category_id) actual[row.category_id] = (actual[row.category_id] ?? 0) + row.amount;
-      } else if (row.type === 'INCOME') {
+      } else if (row.type === 'INCOME' && !row.category_id) {
         income += row.amount;
-      } else if (row.type === 'DEBT_SETTLEMENT_CREDIT') {
+      } else if (row.type === 'DEBT_SETTLEMENT_CREDIT' || row.type === 'INCOME') {
+        // an incoming payment filed under a category (Bank inbox: "pays back something I spent")
+        // works like a settled debt: it comes off that category's spending, not into income
         // debts-ledger-requirements.md: settling a debt "generates a
         // credit/refund against that same category" — a cost decrease,
         // not income, so both the category's actual spend and the total

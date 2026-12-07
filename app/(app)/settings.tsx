@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/lib/language-context';
 import { supabase } from '@/lib/supabase';
 import { BankModeSettings } from '@/components/BankModeSettings';
+import { MerchantRules } from '@/components/MerchantRules';
 import { BankImportModal } from '@/components/BankImportModal';
 import { PeopleSettings } from '@/components/PeopleSettings';
 import { isPushSupported, subscribeToPush, unsubscribeFromPush, getPushSubscriptionState } from '@/lib/push';
@@ -995,6 +996,11 @@ export default function Settings() {
                       </View>
                     )}
                     {acc.bank_provider === 'FIO' && fioEditId !== acc.id && <BankModeSettings account={acc} onChanged={load} />}
+                  </View>
+                )}
+                {acc.bank_provider !== 'FIO' && acc.account_type !== 'CASH' && (
+                  <View style={{ width: '100%', marginTop: 10, gap: 8 }}>
+                    <MerchantRules />
                   </View>
                 )}
               </View>

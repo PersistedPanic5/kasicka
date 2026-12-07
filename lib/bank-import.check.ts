@@ -1,5 +1,5 @@
 // Run: npx tsx lib/bank-import.check.ts   (throws when the parser breaks)
-import { buildRows, duplicateRoles, needsCombine, detectDateFmt, detectDecimal, guessRoles, parseAmount, parseDate, parseTable, signature } from './bank-import';
+import { merchantKey, buildRows, duplicateRoles, needsCombine, detectDateFmt, detectDecimal, guessRoles, parseAmount, parseDate, parseTable, signature } from './bank-import';
 
 const eq = (a: unknown, b: unknown, what: string) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`);
@@ -60,4 +60,5 @@ eq(buildRows(ab.slice(1), { roles: abRoles, decimal: ',', dateFmt: 'DMY', flip: 
 const un = buildRows(parseTable('Datum;Směr;Částka\n01.10.2026;Odchozí;50\n02.10.2026;Příchozí;70').slice(1), { roles: ['date', 'type', 'amount'], decimal: ',', dateFmt: 'DMY', flip: false });
 eq(un.rows.map((r) => r.amount), [-50, 70], 'unsigned + direction');
 eq(guessRoles(['Referenční číslo', 'Reference']), ['id', 'ignore'], 'reference id');
+eq([merchantKey('Nákup: Albert 1234'), merchantKey('TEDi 7828'), merchantKey('H&B Group Praha-Zlicin'), merchantKey('')], ['albert', 'tedi', 'h b', 'bank payment'], 'merchant key');
 console.log('bank-import ok');

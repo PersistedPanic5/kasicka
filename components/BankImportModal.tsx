@@ -11,6 +11,7 @@ import {
   buildRows,
   detectDateFmt,
   detectDecimal,
+  merchantKey,
   COMBINES,
   duplicateRoles,
   needsCombine,
@@ -93,6 +94,7 @@ export function BankImportModal({
   const [active, setActive] = useState<string[]>([]);
   const [noRate, setNoRate] = useState<Set<number>>(new Set());
   const [manualHits, setManualHits] = useState(0);
+  const [ruleKeys, setRuleKeys] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(0);
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const rates = useRef(new Map<string, Rate>());
@@ -166,7 +168,7 @@ export function BankImportModal({
     setChecking(true);
     const dates = list.map((r) => r.date).sort();
     const [lo, hi] = [dates[0] ?? '', dates[dates.length - 1] ?? ''];
-    const [prof, have, manual] = await Promise.all([
+    const [prof, have, manual, rules] = await Promise.all([
       supabase.from('profile').select('tracked_currencies, active_currencies').eq('id', user?.id ?? '').maybeSingle(),
       lo
         ? all<{ movement_id: string; booked_date: string; amount: number; status: string }>((f, to) =>
@@ -187,7 +189,9 @@ export function BankImportModal({
               .range(f, to),
           )
         : [],
+      all<{ match_key: string }>((f, to) => supabase.from('bank_rules').select('match_key').range(f, to)),
     ]);
+    setRuleKeys(new Set(rules.map((x) => x.match_key)));
     setTracked(prof.data?.tracked_currencies ?? []);
     setActive(prof.data?.active_currencies ?? []);
 
@@ -262,6 +266,7 @@ export function BankImportModal({
   const setChanged = (on: boolean) => setRows((p) => p.map((r) => (r.flag === 'changed' ? { ...r, on } : r)));
   const lost = rows.filter((r, i) => r.on && noRate.has(i)).length;
   const shown = rows.map((r, i) => [r, i] as const).filter(([r, i]) => !onlyFlagged || r.flag || noRate.has(i) || !r.on);
+  const ruled = rows.filter((r) => r.on && r.amount < 0 && ruleKeys.has(merchantKey(r.text))).length;
   const withVs = rows.filter((r) => r.on && r.vs && r.amount > 0).length;
 
   async function run() {
@@ -518,6 +523,7 @@ export function BankImportModal({
                     {same + maybe > 0 && (
                       <Line tone="warn" text={t('bankImport.chkDup').replace('{a}', String(same)).replace('{b}', String(maybe))} />
                     )}
+                    {ruled > 0 && <Line tone="info" text={t('bankImport.chkRules').replace('{n}', String(ruled)).replace('{m}', String(pick.filter((r) => r.amount < 0).length))} />}
                     {manualHits > 0 && <Line tone="info" text={t('bankImport.chkManual').replace('{n}', String(manualHits))} />}
                     {hasVs && withVs > 0 && <Line tone="info" text={t('bankImport.chkVs').replace('{n}', String(withVs))} />}
                   </>

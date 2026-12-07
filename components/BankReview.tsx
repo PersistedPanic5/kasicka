@@ -198,7 +198,7 @@ export function ReviewCard({
           </Text>
         </View>
 
-        {expense && (
+        {(
           <View style={{ gap: 12 }}>
             <View style={s.rowBetween}>
               <Text style={{ color: tokens.text, fontFamily: fontFamily.extrabold, fontSize: 15 }}>{t('bank.colCategory')}</Text>
@@ -214,7 +214,7 @@ export function ReviewCard({
                 return (
                   <Pressable
                     key={c.id}
-                    onPress={() => setCategoryId(c.id)}
+                    onPress={() => setCategoryId(!expense && on ? null : c.id)}
                     style={[s.chip, { borderColor: on ? tokens.accent : tokens.border, backgroundColor: on ? tokens.accent : tokens.cardAlt }]}
                   >
                     <View style={[s.dot, { backgroundColor: categoryColor(i, tokens) }]} />
@@ -223,6 +223,7 @@ export function ReviewCard({
                 );
               })}
             </View>
+            {!expense && <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 13, lineHeight: 18 }}>{t('bank.incomeCategoryHint')}</Text>}
           </View>
         )}
 
@@ -275,7 +276,7 @@ export function ReviewCard({
           style={[s.primary, { backgroundColor: tokens.accent, opacity: ready && !busy ? 1 : 0.45 }]}
         >
           <Text style={{ color: tokens.accentText, fontFamily: fontFamily.extrabold, fontSize: 16 }}>
-            {expense ? (chosen ? t('bank.saveTo').replace('{name}', chosen.name) : t('bank.chooseCategory')) : t('bank.addIncome')}
+            {chosen ? t('bank.saveTo').replace('{name}', chosen.name) : expense ? t('bank.chooseCategory') : t('bank.addIncome')}
           </Text>
         </Pressable>
         <View style={{ flexDirection: 'row', gap: 8 }}>

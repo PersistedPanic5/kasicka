@@ -203,8 +203,12 @@ export default function MonthlyWizard() {
       if (row.type === 'EXPENSE') {
         spent += row.amount;
         if (row.category_id) prevActual[row.category_id] = (prevActual[row.category_id] ?? 0) + row.amount;
-      } else if (row.type === 'INCOME') {
+      } else if (row.type === 'INCOME' && !row.category_id) {
         income += row.amount;
+      } else if (row.type === 'INCOME') {
+        // categorised income = money back for that category (see overview.tsx)
+        spent -= row.amount;
+        prevActual[row.category_id] = (prevActual[row.category_id] ?? 0) - row.amount;
       }
     }
     setPrevActualByCategory(prevActual);

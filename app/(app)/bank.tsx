@@ -1,4 +1,4 @@
-import { createElement, useCallback, useEffect, useMemo, useState } from 'react';
+import { createElement, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useTheme } from '@/lib/theme-context';
@@ -66,6 +66,15 @@ export default function Bank() {
   const [importsVersion, setImportsVersion] = useState(0);
   const [busy, setBusy] = useState(false);
 
+  // autosave: a category/event choice is saved ~2 s after the last click on that row. A saved row
+  // stays in place (marked "Saved", with Undo) until the page is left, so the list doesn't jump.
+  const [auto, setAuto] = useState<Record<string, 'soon' | 'saving'>>({});
+  const [saved, setSaved] = useState<Record<string, { row: BankRow; at: number }>>({});
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const live = useRef<{ items: BankRow[]; cat: typeof cat; ev: typeof ev; extras: typeof extras; openRow: Set<string>; dismissed: Set<string> } | null>(null);
+
   const accountName = useCallback((id: string | null) => accounts.find((a) => a.id === id)?.name ?? '', [accounts]);
   const inboxAccounts = accounts.filter((a) => a.entry_mode === 'BANK_INBOX');
   const lastChecked = inboxAccounts.map((a) => a.fio_last_success_at).filter(Boolean).sort().pop();
@@ -85,7 +94,12 @@ export default function Bank() {
       supabase.from('bank_transactions').select('id', { count: 'exact', head: true }).in('status', SAVED),
     ]);
     const rows = (list.data ?? []) as unknown as BankRow[];
-    setItems(rows);
+    const shown = rows.slice();
+    if (tab === 'review') {
+      // rows autosaved this visit stay where they were, marked as saved
+      for (const k of Object.values(savedRef.current).sort((a, b) => a.at - b.at)) shown.splice(Math.min(k.at, shown.length), 0, k.row);
+    }
+    setItems(shown);
     setCounts({ review: nNew.count ?? 0, saved: nSaved.count ?? 0 });
 
     const ids = rows.map((r) => r.match_transaction_id).filter((x): x is string => !!x);
@@ -180,8 +194,67 @@ export default function Bank() {
     refreshAll();
   }
 
+  // ── autosave ────────────────────────────────────────────────────────────
+  live.current = { items, cat, ev, extras, openRow, dismissed: dismissedMatch };
+  const dropAuto = (id: string) => {
+    clearTimeout(timers.current[id]);
+    delete timers.current[id];
+    setAuto((p) => {
+      if (!(id in p)) return p;
+      const n = { ...p };
+      delete n[id];
+      return n;
+    });
+  };
+  async function autoSave(id: string) {
+    const L = live.current;
+    delete timers.current[id];
+    const r = L?.items.find((x) => x.id === id);
+    const c = L?.cat[id];
+    if (!L || !r || !c || (r.match_transaction_id && !L.dismissed.has(id)) || L.openRow.has(id) || hasExtras(L.extras[id])) return dropAuto(id);
+    setAuto((p) => ({ ...p, [id]: 'saving' }));
+    try {
+      await post(r, c, L.ev[id] ?? null);
+      savedRef.current = { ...savedRef.current, [id]: { row: r, at: L.items.indexOf(r) } };
+      setSaved(savedRef.current);
+      setSelected((p) => {
+        const n = new Set(p);
+        n.delete(id);
+        return n;
+      });
+      pending.refresh();
+      load();
+    } catch (e) {
+      setMsg(e instanceof Friendly ? e.message : t('bank.saveFailed'));
+    }
+    dropAuto(id);
+  }
+  /** a choice was made on this row: (re)start its 2-second timer */
+  const touch = (id: string) => {
+    clearTimeout(timers.current[id]);
+    setAuto((p) => ({ ...p, [id]: 'soon' }));
+    timers.current[id] = setTimeout(() => autoSave(id), 2000);
+  };
+  /** save whatever is still waiting on a timer (leaving the page / switching tab) */
+  const flushAuto = () => Promise.all(Object.keys(timers.current).map((id) => (clearTimeout(timers.current[id]), autoSave(id))));
+  useEffect(() => () => void flushAuto(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const switchTab = async (k: 'review' | 'saved') => {
+    await flushAuto();
+    savedRef.current = {};
+    setSaved({});
+    setTab(k);
+  };
+  const undo = (r: BankRow) =>
+    guarded(async () => {
+      const { error } = await supabase.rpc('bank_unpost', { p_id: r.id });
+      if (error) throw error.message.includes('has debts') ? new Friendly(t('bank.unpostDebts')) : error;
+      savedRef.current = Object.fromEntries(Object.entries(savedRef.current).filter(([k]) => k !== r.id));
+      setSaved(savedRef.current);
+    });
+
   // ── desktop bulk ────────────────────────────────────────────────────────
-  const selRows = items.filter((r) => selected.has(r.id) && isPlain(r));
+  const open = items.filter((r) => !saved[r.id]);
+  const selRows = open.filter((r) => selected.has(r.id) && isPlain(r));
   const selNeed = selRows.filter((r) => r.amount < 0 && !cat[r.id]).length;
   const toggle = (id: string) =>
     setSelected((p) => {
@@ -193,17 +266,21 @@ export default function Bank() {
 
   const saveSelected = () =>
     guarded(async () => {
-      for (const r of selRows) if (r.amount > 0 || cat[r.id]) await post(r, r.amount < 0 ? cat[r.id] : null, ev[r.id] ?? null, extras[r.id]);
+      for (const r of selRows) dropAuto(r.id);
+      for (const r of selRows) if (r.amount > 0 || cat[r.id]) await post(r, cat[r.id] ?? null, ev[r.id] ?? null, extras[r.id]);
       setSelected(new Set());
     });
   const ignoreSelected = () =>
     guarded(async () => {
-      for (const r of items.filter((x) => selected.has(x.id))) await decide(r, 'IGNORED');
+      for (const r of open.filter((x) => selected.has(x.id))) {
+        dropAuto(r.id);
+        await decide(r, 'IGNORED');
+      }
       setSelected(new Set());
     });
 
   // ── phone ───────────────────────────────────────────────────────────────
-  const suggested = items.filter((r) => r.kind === 'EXPENSE' && r.amount < 0 && r.suggested_category_id && !r.match_transaction_id);
+  const suggested = open.filter((r) => r.kind === 'EXPENSE' && r.amount < 0 && r.suggested_category_id && !r.match_transaction_id);
   const saveSuggested = () =>
     guarded(async () => {
       for (const r of suggested) await post(r, r.suggested_category_id, null);
@@ -218,7 +295,7 @@ export default function Bank() {
     });
   }
   function startReview(id: string) {
-    const ids = items.filter(isPlain).map((r) => r.id);
+    const ids = open.filter(isPlain).map((r) => r.id);
     setQueue(ids);
     setPos(Math.max(0, ids.indexOf(id)));
   }
@@ -305,14 +382,14 @@ export default function Bank() {
 
         <View style={[s.seg, { backgroundColor: tokens.card }]}>
           {(['review', 'saved'] as const).map((k) => (
-            <Pressable key={k} onPress={() => setTab(k)} style={[s.segBtn, { backgroundColor: tab === k ? tokens.accent : 'transparent' }]}>
+            <Pressable key={k} onPress={() => switchTab(k)} style={[s.segBtn, { backgroundColor: tab === k ? tokens.accent : 'transparent' }]}>
               <Text style={{ color: tab === k ? tokens.accentText : tokens.textMuted, fontFamily: tab === k ? fontFamily.extrabold : fontFamily.bold, fontSize: 14 }}>
                 {k === 'review' ? t('bank.tabReview') : t('bank.tabSaved')} · {k === 'review' ? counts.review : counts.saved}
               </Text>
             </Pressable>
           ))}
         </View>
-        {msg && <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 13 }}>{msg}</Text>}
+        {msg && !(review && wide && open.length > 0) && <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 13 }}>{msg}</Text>}
         <ImportHistory accounts={accounts} version={importsVersion} onUndone={(m) => { setMsg(m); refreshAll(); }} />
 
         {!loading && !pending.enabled && (
@@ -350,7 +427,7 @@ export default function Bank() {
         {review && wide && items.length > 0 && (
           <View style={[s.panel, { backgroundColor: tokens.cardAlt, borderColor: tokens.border }]}>
             <View style={[s.tr, { backgroundColor: tokens.card }]}>
-              <Check on={items.every((r) => selected.has(r.id))} onPress={() => setSelected(items.every((r) => selected.has(r.id)) ? new Set() : new Set(items.map((r) => r.id)))} label="all" tokens={tokens} />
+              <Check on={open.every((r) => selected.has(r.id))} onPress={() => setSelected(open.every((r) => selected.has(r.id)) ? new Set() : new Set(open.map((r) => r.id)))} label="all" tokens={tokens} />
               <Text style={[s.th, { color: tokens.textMuted, width: 96 }]}>{t('bank.colDate')}</Text>
               <Text style={[s.th, { color: tokens.textMuted, flex: 1 }]}>{t('bank.colPayment')}</Text>
               <Text style={[s.th, { color: tokens.textMuted, width: 180 }]}>{t('bank.colCategory')}</Text>
@@ -359,6 +436,25 @@ export default function Bank() {
               <View style={{ width: 150 }} />
             </View>
             {items.map((r, i) => {
+              if (saved[r.id]) {
+                const c = categories.find((x) => x.id === cat[r.id]);
+                return (
+                  <View key={r.id} style={[s.tr, { borderTopWidth: i ? 1 : 0, borderTopColor: tokens.border, opacity: 0.7 }]}>
+                    <View style={{ width: 22 }} />
+                    <Text style={[s.date, { color: tokens.text, width: 96 }]}>{dayLabel(r.booked_date, t)}</Text>
+                    <Text style={[s.name, { color: tokens.text, flex: 1 }]}>{r.merchant}</Text>
+                    <Text style={[s.sub, { color: tokens.textMuted, width: 180 }]}>{c?.name ?? t('bank.income')}</Text>
+                    <View style={{ width: 180 }} />
+                    <Text style={[s.amt, { color: r.amount < 0 ? tokens.text : tokens.greenFg, width: 100, textAlign: 'right' }]}>{formatKc(r.amount)}</Text>
+                    <View style={{ width: 150, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Text style={{ color: tokens.greenFg, fontFamily: fontFamily.bold, fontSize: 13 }}>✓ {t('bank.autoSaved')}</Text>
+                      <Pressable onPress={() => undo(r)} disabled={busy}>
+                        <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.semibold, fontSize: 13, textDecorationLine: 'underline' }}>{t('bank.autoUndo')}</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              }
               const special = r.kind === 'TRANSFER' || r.kind === 'CASH' || r.kind === 'INCOME';
               const hasMatch = !!r.match_transaction_id && !dismissedMatch.has(r.id);
               const bg = r.kind === 'INCOME' ? tokens.greenBg : r.kind === 'TRANSFER' || r.kind === 'CASH' || (r.amount < 0 && !cat[r.id]) ? tokens.amberBg : 'transparent';
@@ -370,21 +466,24 @@ export default function Bank() {
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={[s.name, { color: tokens.text }]}>{r.merchant}</Text>
                     <Text style={[s.sub, { color: tokens.textMuted }]}>{subLine(r, t, accountName)}</Text>
+                    {auto[r.id] && <Text style={[s.sub, { color: tokens.accent }]}>{auto[r.id] === 'saving' ? t('bank.autoSaving') : t('bank.autoSoon')}</Text>}
                   </View>
                   <View style={{ width: 180 }}>
-                    {r.amount < 0 && !special ? (
+                    {(r.amount < 0 && !special) || r.kind === 'INCOME' ? (
                       <Select
                         tokens={tokens}
                         label={t('bank.colCategory')}
                         value={cat[r.id] ?? ''}
-                        warn={!cat[r.id]}
-                        onChange={(v) => setCat((p) => ({ ...p, [r.id]: v || null }))}
-                        options={[{ id: '', name: t('bank.chooseCategory') }, ...categories.map((c) => ({ id: c.id, name: c.name }))]}
+                        warn={r.kind !== 'INCOME' && !cat[r.id]}
+                        onChange={(v) => {
+                          setCat((p) => ({ ...p, [r.id]: v || null }));
+                          if (v) touch(r.id);
+                          else dropAuto(r.id);
+                        }}
+                        options={[{ id: '', name: r.kind === 'INCOME' ? t('bank.incomeNoCategory') : t('bank.chooseCategory') }, ...categories.map((c) => ({ id: c.id, name: c.name }))]}
                       />
                     ) : (
-                      <Text style={[s.sub, { color: tokens.textMuted }]}>
-                        {r.kind === 'INCOME' ? t('bank.income') : t('bank.notAnExpense')}
-                      </Text>
+                      <Text style={[s.sub, { color: tokens.textMuted }]}>{t('bank.notAnExpense')}</Text>
                     )}
                   </View>
                   <View style={{ width: 180 }}>
@@ -393,7 +492,10 @@ export default function Bank() {
                         tokens={tokens}
                         label={t('bank.colEvent')}
                         value={ev[r.id] ?? ''}
-                        onChange={(v) => setEv((p) => ({ ...p, [r.id]: v || null }))}
+                        onChange={(v) => {
+                          setEv((p) => ({ ...p, [r.id]: v || null }));
+                          if (cat[r.id]) touch(r.id);
+                        }}
                         options={[{ id: '', name: t('bank.noEvent') }, ...activeEvents.map((e) => ({ id: e.id, name: e.name }))]}
                       />
                     ) : special ? (
@@ -413,7 +515,10 @@ export default function Bank() {
                   <View style={{ width: 150, flexDirection: 'row', gap: 6 }}>
                     {!special && (
                       <Pressable
-                        onPress={() => setOpenRow((p) => { const n = new Set(p); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })}
+                        onPress={() => {
+                          dropAuto(r.id);
+                          setOpenRow((p) => { const n = new Set(p); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; });
+                        }}
                         accessibilityLabel={t('bank.extras')}
                         accessibilityState={{ expanded: openRow.has(r.id) }}
                         style={[s.more, { borderColor: openRow.has(r.id) || hasExtras(extras[r.id]) ? tokens.accent : tokens.border, backgroundColor: hasExtras(extras[r.id]) ? tokens.greenBg : 'transparent' }]}
@@ -425,9 +530,10 @@ export default function Bank() {
                       disabled={busy || (r.kind === 'EXPENSE' && !hasMatch && !cat[r.id])}
                       onPress={() => {
                         if (hasMatch) return setMatchRow(r);
+                        dropAuto(r.id);
                         guarded(async () => {
                           if (r.kind === 'TRANSFER' || r.kind === 'CASH') await decide(r, 'TRANSFER', r.suggested_account_id);
-                          else await post(r, r.amount < 0 ? cat[r.id] : null, ev[r.id] ?? null, extras[r.id]);
+                          else await post(r, cat[r.id] ?? null, ev[r.id] ?? null, extras[r.id]);
                         });
                       }}
                       style={[s.go, { flex: 1, borderColor: tokens.accentBorder, backgroundColor: tokens.cardAlt, opacity: busy || (r.kind === 'EXPENSE' && !hasMatch && !cat[r.id]) ? 0.45 : 1 }]}
@@ -440,7 +546,10 @@ export default function Bank() {
                   <View style={[s.detail, { backgroundColor: tokens.cardAlt }]}>
                     <ExtrasAll
                       value={extras[r.id] ?? emptyExtras()}
-                      onChange={(x) => setExtras((p) => ({ ...p, [r.id]: x }))}
+                      onChange={(x) => {
+                        dropAuto(r.id);
+                        setExtras((p) => ({ ...p, [r.id]: x }));
+                      }}
                       amount={Math.abs(r.amount)}
                       expense={r.amount < 0}
                       history={history}
@@ -450,39 +559,22 @@ export default function Bank() {
                 </View>
               );
             })}
-            <View style={[s.bulk, { backgroundColor: tokens.card, borderTopColor: tokens.border }]}>
-              <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.semibold, fontSize: 14, flexShrink: 1 }}>
-                {selNeed
-                  ? t('bank.selectedNeed').replace('{n}', String(selRows.length)).replace('{m}', String(selNeed))
-                  : t('bank.selectedOk').replace('{n}', String(selRows.length))}
-              </Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Pressable onPress={ignoreSelected} disabled={!selected.size || busy} style={[s.ghostBig, { borderColor: tokens.border, opacity: selected.size ? 1 : 0.45 }]}>
-                  <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 14 }}>{t('bank.ignoreSelected')}</Text>
-                </Pressable>
-                <Pressable onPress={saveSelected} disabled={!selRows.length || busy} style={[s.solid, { backgroundColor: tokens.accent, opacity: selRows.length && !busy ? 1 : 0.45 }]}>
-                  <Text style={{ color: tokens.accentText, fontFamily: fontFamily.extrabold, fontSize: 15 }}>
-                    {t('bank.saveSelected').replace('{n}', String(selRows.length - selNeed))}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
           </View>
         )}
 
         {/* review, phone list */}
-        {review && !wide && items.length > 0 && (
+        {review && !wide && open.length > 0 && (
           <View style={[s.panel, { backgroundColor: tokens.cardAlt, borderColor: tokens.border }]}>
-            {items.map((r, i) => {
-              const plain = isPlain(r) && r.kind !== 'INCOME';
+            {open.map((r, i) => {
+              const plain = isPlain(r);
               const bg = r.kind === 'INCOME' ? tokens.greenBg : r.kind === 'TRANSFER' || r.kind === 'CASH' ? tokens.amberBg : 'transparent';
               const ci = categories.findIndex((c) => c.id === r.suggested_category_id);
               return (
                 <Pressable
                   key={r.id}
-                  disabled={!isPlain(r) || r.kind === 'INCOME'}
+                  disabled={!isPlain(r)}
                   onPress={() => startReview(r.id)}
-                  style={[s.row, { backgroundColor: bg }, i < items.length - 1 && { borderBottomWidth: 1, borderBottomColor: tokens.border }]}
+                  style={[s.row, { backgroundColor: bg }, i < open.length - 1 && { borderBottomWidth: 1, borderBottomColor: tokens.border }]}
                 >
                   <View style={s.rowTop}>
                     {plain && r.suggested_category_id && !r.match_transaction_id ? (
@@ -530,6 +622,27 @@ export default function Bank() {
           </View>
         )}
       </ScrollView>
+
+      {review && wide && open.length > 0 && (
+        <View style={[s.bulk, s.sticky, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
+          {msg && <Text style={{ color: tokens.accent, fontFamily: fontFamily.semibold, fontSize: 13, width: '100%' }}>{msg}</Text>}
+              <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.semibold, fontSize: 14, flexShrink: 1 }}>
+                {selNeed
+                  ? t('bank.selectedNeed').replace('{n}', String(selRows.length)).replace('{m}', String(selNeed))
+                  : t('bank.selectedOk').replace('{n}', String(selRows.length))}
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Pressable onPress={ignoreSelected} disabled={!selected.size || busy} style={[s.ghostBig, { borderColor: tokens.border, opacity: selected.size ? 1 : 0.45 }]}>
+                  <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 14 }}>{t('bank.ignoreSelected')}</Text>
+                </Pressable>
+                <Pressable onPress={saveSelected} disabled={!selRows.length || busy} style={[s.solid, { backgroundColor: tokens.accent, opacity: selRows.length && !busy ? 1 : 0.45 }]}>
+                  <Text style={{ color: tokens.accentText, fontFamily: fontFamily.extrabold, fontSize: 15 }}>
+                    {t('bank.saveSelected').replace('{n}', String(selRows.length - selNeed))}
+                  </Text>
+                </Pressable>
+              </View>
+        </View>
+      )}
 
       {review && !wide && suggested.length > 0 && (
         <Pressable onPress={saveSuggested} disabled={busy} style={[s.solidBig, { backgroundColor: tokens.accent, opacity: busy ? 0.6 : 1 }]}>
@@ -676,7 +789,8 @@ const s = StyleSheet.create({
   go: { height: 44, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   checkWrap: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -10 },
   check: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  bulk: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 16, paddingVertical: 14, borderTopWidth: 1 },
+  bulk: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 16, paddingVertical: 14 },
+  sticky: { borderWidth: 1, borderRadius: 16, marginTop: 8 },
   ghostBig: { height: 48, borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
   ghost: { height: 44, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   solid: { height: 48, borderRadius: 12, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
