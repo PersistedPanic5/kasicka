@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useAppData } from '@/lib/use-app-data';
 import { useLanguage } from '@/lib/language-context';
 import { BankDebtExpenseModal } from '@/components/BankDebtExpenseModal';
+import { BankImportModal } from '@/components/BankImportModal';
 import { BANK_COLUMNS, dayLabel, formatKc, isPlain, syncBank, useBankPending } from '@/lib/bank';
 import { categoryColor } from '@/lib/identity';
 import { MatchSheet, ReviewCard, type BankRow } from '@/components/BankReview';
@@ -60,6 +61,7 @@ export default function Bank() {
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [debtRow, setDebtRow] = useState<BankRow | null>(null); // incoming payment → expense with debt
+  const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const accountName = useCallback((id: string | null) => accounts.find((a) => a.id === id)?.name ?? '', [accounts]);
@@ -132,9 +134,9 @@ export default function Bank() {
 
   // check the bank once when the screen opens (same idea as the Debts page)
   useEffect(() => {
-    if (user) sync(false);
+    if (user && inboxAccounts.length) sync(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user, inboxAccounts.length > 0]);
 
   const refreshAll = () => {
     load();
@@ -284,13 +286,20 @@ export default function Bank() {
               {lastChecked ? t('bank.lastChecked').replace('{when}', when(lastChecked)) : t('bank.neverChecked')}
             </Text>
           </View>
-          <Pressable onPress={() => sync(true)} disabled={syncing} style={[s.syncBtn, { borderColor: tokens.border, opacity: syncing ? 0.6 : 1 }]}>
-            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={tokens.text} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-              <Path d="M20 11a8 8 0 00-14-4.5L4 9M4 4v5h5M4 13a8 8 0 0014 4.5L20 15M20 20v-5h-5" />
-            </Svg>
-            {wide && <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 14 }}>{syncing ? t('bank.syncing') : t('bank.syncNow')}</Text>}
-          </Pressable>
-        </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable onPress={() => setImporting(true)} style={[s.syncBtn, { borderColor: tokens.border }]}>
+              <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 14 }}>{t('bankImport.open')}</Text>
+            </Pressable>
+            {inboxAccounts.length > 0 && (
+            <Pressable onPress={() => sync(true)} disabled={syncing} style={[s.syncBtn, { borderColor: tokens.border, opacity: syncing ? 0.6 : 1 }]}>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={tokens.text} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M20 11a8 8 0 00-14-4.5L4 9M4 4v5h5M4 13a8 8 0 0014 4.5L20 15M20 20v-5h-5" />
+              </Svg>
+              {wide && <Text style={{ color: tokens.text, fontFamily: fontFamily.bold, fontSize: 14 }}>{syncing ? t('bank.syncing') : t('bank.syncNow')}</Text>}
+            </Pressable>
+  
+            )}
+          </View>        </View>
 
         <View style={[s.seg, { backgroundColor: tokens.card }]}>
           {(['review', 'saved'] as const).map((k) => (
@@ -527,6 +536,9 @@ export default function Bank() {
         </Pressable>
       )}
 
+      {importing && (
+        <BankImportModal accounts={accounts.filter((a) => a.account_type !== 'CASH')} onClose={() => setImporting(false)} onDone={(m) => { setMsg(m); refreshAll(); }} />
+      )}
       <BankDebtExpenseModal row={debtRow} onClose={() => setDebtRow(null)} onDone={(m) => { setMsg(m); refreshAll(); }} />
 
       {matchRow && (

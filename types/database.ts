@@ -126,6 +126,8 @@ export interface Account {
   bank_notify_daily: boolean;
   bank_last_digest_on: string | null;
   bank_last_push_at: string | null;
+  /** Remembered csv column layouts (lib/bank-import.ts Profile). Migration 0024. */
+  import_profiles?: import('@/lib/bank-import').Profile[];
 }
 export type AccountInsert = Partial<Account> & Pick<Account, 'owner_id' | 'name' | 'account_type'>;
 export type AccountUpdate = Partial<Account>;

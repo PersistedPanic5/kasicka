@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
 import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme } from '@/lib/theme-context';
 import { fontFamily } from '@/lib/theme';
@@ -6,7 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/lib/language-context';
 import { budgetMonthForDate } from '@/lib/budget-month';
-import { buildMergedFromSnapshot, mergeDebtMessages } from '@/lib/debt-merge';
+import { mergeDebtMessages, mergeDebts } from '@/lib/debt-merge';
 import { identityColorFor, withAlpha } from '@/lib/identity';
 import { useAppData } from '@/lib/use-app-data';
 import { groupLink } from '@/lib/debt-groups';
@@ -96,6 +97,12 @@ export default function Debts() {
 
   type DebtFilter = 'ALL' | DebtStatus;
   const [filter, setFilter] = useState<DebtFilter>('ALL');
+  // person filter; Settings › People links here with ?person=Name
+  const params = useLocalSearchParams<{ person?: string }>();
+  const [person, setPerson] = useState('');
+  useEffect(() => {
+    if (params.person) setPerson(params.person.trim().toLowerCase());
+  }, [params.person]);
   const [groupTokens, setGroupTokens] = useState<Map<string, string>>(new Map());
 
   const load = useCallback(async () => {
@@ -357,72 +364,27 @@ export default function Debts() {
     setMergeSaving(true);
     setMergeModalError(null);
 
-    // "Bill with details": folded debts stay itemised on the link, one QR for the total.
-    if (mergeKind === 'bill') {
-      const { error: billError } = await supabase.rpc('bill_merge', {
-        p_ids: selected.map((d) => d.id),
-        p_name: mergeName.trim(),
-        p_message: mergeMessage.trim() || null,
-      });
-      setMergeSaving(false);
-      if (billError) {
-        setMergeModalError(billError.message);
-        return;
-      }
-      setMergeModalOpen(false);
-      setSelectMode(false);
-      setSelectedIds(new Set());
-      load();
-      return;
-    }
-
-    // No transaction_id — a merged debt may combine debts from different
-    // original transactions/categories, so it deliberately points at none
-    // of them rather than misattributing the total (see migration 0009 and
-    // confirmSettled's null-guard above).
-    const { data: inserted, error: insertError } = await supabase
-      .from('debts')
-      .insert({
-        owner_id: user.id,
-        transaction_id: null,
-        owed_by_name: mergeName.trim(),
-        amount: numericAmount,
-        target_account_id: selected[0]?.target_account_id,
-        message: mergeMessage.trim() || null,
-        // Snapshot of exactly what's being folded in, so "Unmerge" can
-        // recreate every original row — see supabase/migrations/
-        // 0010_debts_unmerge_support.sql.
-        merged_from: buildMergedFromSnapshot(
-          selected.map((d) => ({
-            owed_by_name: d.owed_by_name,
-            amount: Number(d.amount),
-            message: d.message,
-            transaction_id: d.transaction_id,
-            target_account_id: d.target_account_id,
-            merged_from: d.merged_from,
-          }))
-        ),
-      })
-      .select('share_token')
-      .single();
-
-    if (insertError || !inserted) {
-      setMergeModalError(insertError?.message ?? t('debts.mergeGenericError'));
-      setMergeSaving(false);
-      return;
-    }
-
-    // Mark the folded-in debts MERGED and point them at the replacement,
-    // instead of deleting them (supabase/migrations/
-    // 0011_debts_merge_supersede.sql) — their public share links keep
-    // resolving, now to a "this was merged" notice with a link to this
-    // new one, rather than dead-ending.
-    await supabase
-      .from('debts')
-      .update({ status: 'MERGED', merged_into_token: inserted.share_token })
-      .in('id', selected.map((d) => d.id));
-
+    const err = await mergeDebts({
+      ownerId: user.id,
+      rows: selected.map((d) => ({
+        id: d.id,
+        owed_by_name: d.owed_by_name,
+        amount: Number(d.amount),
+        message: d.message,
+        transaction_id: d.transaction_id,
+        target_account_id: d.target_account_id,
+        merged_from: d.merged_from,
+      })),
+      kind: mergeKind === 'bill' ? 'bill' : 'merge',
+      name: mergeName.trim(),
+      amount: numericAmount,
+      message: mergeMessage.trim(),
+    });
     setMergeSaving(false);
+    if (err) {
+      setMergeModalError(err);
+      return;
+    }
     setMergeModalOpen(false);
     setSelectMode(false);
     setSelectedIds(new Set());
@@ -477,12 +439,19 @@ export default function Debts() {
     load();
   }
 
-  const outstanding = debts.filter((d) => d.status === 'OUTSTANDING');
-  const awaitingConfirmation = debts.filter((d) => d.status === 'CLAIMED_PAID');
-  const settled = debts.filter((d) => d.status === 'SETTLED');
+  // one entry per person (spelling variants of a name count as one), newest spelling shown
+  const peopleOptions = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const d of debts) if (!m.has(d.owed_by_name.trim().toLowerCase())) m.set(d.owed_by_name.trim().toLowerCase(), d.owed_by_name);
+    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [debts]);
+  const shown = person ? debts.filter((d) => d.owed_by_name.trim().toLowerCase() === person) : debts;
+  const outstanding = shown.filter((d) => d.status === 'OUTSTANDING');
+  const awaitingConfirmation = shown.filter((d) => d.status === 'CLAIMED_PAID');
+  const settled = shown.filter((d) => d.status === 'SETTLED');
 
   const summary = useMemo(() => {
-    const total = outstanding.reduce((sum, d) => sum + Number(d.amount), 0);
+    const total = Math.round(outstanding.reduce((sum, d) => sum + Number(d.amount), 0) * 100) / 100;
     const people = new Set(outstanding.map((d) => d.owed_by_name)).size;
     return { total, people };
   }, [outstanding]);
@@ -772,6 +741,29 @@ export default function Debts() {
                 </Pressable>
               );
             })}
+            {peopleOptions.length > 1 &&
+              createElement(
+                'select',
+                {
+                  value: person,
+                  'aria-label': t('people.title'),
+                  onChange: (e: { target: { value: string } }) => setPerson(e.target.value),
+                  style: {
+                    height: 34,
+                    borderRadius: 12,
+                    border: `1px solid ${person ? tokens.accent : tokens.border}`,
+                    background: person ? tokens.accent : tokens.card,
+                    color: person ? tokens.accentText : tokens.text,
+                    fontFamily: fontFamily.semibold,
+                    fontSize: 12.5,
+                    padding: '0 10px',
+                  },
+                },
+                [
+                  createElement('option', { key: '', value: '' }, `${t('people.title')}: ${t('people.allPeople')}`),
+                  ...peopleOptions.map(([k, n]) => createElement('option', { key: k, value: k }, n)),
+                ],
+              )}
           </View>
         </>
       )}

@@ -1,3 +1,4 @@
+import { supabase } from '@/lib/supabase';
 import type { MergedDebtSnapshot } from '@/types/database';
 
 /**
@@ -105,4 +106,39 @@ export function buildMergedFromSnapshot(sources: MergedDebtSourceRow[]): MergedD
     target_account_id: s.target_account_id,
     merged_from: s.merged_from ?? null,
   }));
+}
+
+export type MergeSource = MergedDebtSourceRow & { id: string };
+
+/**
+ * Folds outstanding debts into ONE new debt (one link): used by the Debts
+ * page "Merge" and by Settings › People. kind 'bill' keeps the itemised lines
+ * on the link (bill_merge RPC); 'merge' creates a plain debt that remembers
+ * what it swallowed, so Unmerge works. The folded debts become MERGED and
+ * point at the new link, so links already sent keep working.
+ * Returns an error message, or null when it worked.
+ */
+export async function mergeDebts(o: { ownerId: string; rows: MergeSource[]; kind: 'bill' | 'merge'; name: string; amount: number; message: string }): Promise<string | null> {
+  if (o.kind === 'bill') {
+    const { error } = await supabase.rpc('bill_merge', { p_ids: o.rows.map((d) => d.id), p_name: o.name, p_message: o.message || null });
+    return error ? error.message : null;
+  }
+  // No transaction_id: a merged debt can combine different transactions/categories (migration 0009).
+  const { data: inserted, error } = await supabase
+    .from('debts')
+    .insert({
+      owner_id: o.ownerId,
+      transaction_id: null,
+      owed_by_name: o.name,
+      amount: o.amount,
+      target_account_id: o.rows[0]?.target_account_id,
+      message: o.message || null,
+      merged_from: buildMergedFromSnapshot(o.rows),
+    })
+    .select('share_token')
+    .single();
+  if (error || !inserted) return error?.message ?? 'merge failed';
+  // Superseded, not deleted (migration 0011): their old links now point at the new one.
+  const { error: upErr } = await supabase.from('debts').update({ status: 'MERGED', merged_into_token: inserted.share_token }).in('id', o.rows.map((d) => d.id));
+  return upErr ? upErr.message : null;
 }

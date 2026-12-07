@@ -7,6 +7,8 @@ import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/lib/language-context';
 import { supabase } from '@/lib/supabase';
 import { BankModeSettings } from '@/components/BankModeSettings';
+import { BankImportModal } from '@/components/BankImportModal';
+import { PeopleSettings } from '@/components/PeopleSettings';
 import { isPushSupported, subscribeToPush, unsubscribeFromPush, getPushSubscriptionState } from '@/lib/push';
 import { COMMON_CURRENCIES, downloadRateRange, ensureRate, type ResolvedRate } from '@/lib/exchange-rates';
 import type { Language } from '@/lib/i18n';
@@ -198,6 +200,8 @@ export default function Settings() {
   const [addingAccount, setAddingAccount] = useState(false);
   // editing an existing account (name, type, bank details)
   const [editAccId, setEditAccId] = useState<string | null>(null);
+  const [importAccId, setImportAccId] = useState<string | null>(null);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
   const [editAcc, setEditAcc] = useState({ name: '', type: 'BANK' as AccountType, prefix: '', number: '', bankCode: '' });
   // Fio token entry — write-only: the value goes to the set_fio_token RPC
   // and is cleared right after; the app can never read a stored token back.
@@ -830,6 +834,11 @@ export default function Settings() {
                       {editAccId === acc.id ? t('common.cancel') : t('common.edit')}
                     </Text>
                   </Pressable>
+                  {acc.account_type !== 'CASH' && (
+                    <Pressable onPress={() => setImportAccId(acc.id)} style={[styles.smallBtn, { backgroundColor: tokens.cardAlt }]}>
+                      <Text style={{ color: tokens.text, fontFamily: fontFamily.semibold, fontSize: 12 }}>{t('bankImport.open')}</Text>
+                    </Pressable>
+                  )}
                   <Pressable
                     onPress={() => toggleAccountActive(acc)}
                     style={[styles.smallBtn, { backgroundColor: tokens.cardAlt }]}
@@ -991,6 +1000,15 @@ export default function Settings() {
               </View>
             ))}
 
+            {importMsg && <Text style={{ color: tokens.textMuted, fontFamily: fontFamily.medium, fontSize: 13, marginBottom: 8 }}>{importMsg}</Text>}
+            {importAccId && (
+              <BankImportModal
+                accounts={accounts.filter((x) => x.active)}
+                accountId={importAccId}
+                onClose={() => setImportAccId(null)}
+                onDone={(m) => { setImportMsg(m); load(); }}
+              />
+            )}
             <View style={[styles.newAccountCard, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
               <TextInput
                 value={newAccountName}
@@ -1066,6 +1084,18 @@ export default function Settings() {
                 </Text>
               </Pressable>
             </View>
+          </Section>
+
+          <Section
+            expanded={expandedSections.has('people')}
+            onToggle={() => toggleSection('people')}
+            title={t('people.title')}
+            description={t('people.sectionDesc')}
+            titleColor={tokens.text}
+            descColor={tokens.textMuted}
+            chevronColor={tokens.textMuted}
+          >
+            <PeopleSettings />
           </Section>
 
           <Section

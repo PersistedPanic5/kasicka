@@ -51,7 +51,8 @@ export function SplitPeopleEditor({
   const rest = Math.round((amount - sum) * 100) / 100;
 
   return (
-    <View style={{ gap: 8 }}>
+    // zIndex: react-native-web Views are stacking contexts, so without it the name suggestions would sit under whatever follows this editor
+    <View style={{ gap: 8, zIndex: 10 }}>
       <View style={styles.helperRow}>
         <TextInput
           value={helper}

@@ -41,9 +41,11 @@ export function useBankPending(): { enabled: boolean; count: number; refresh: ()
     Promise.all([
       supabase.from('accounts').select('id', { count: 'exact', head: true }).eq('entry_mode', 'BANK_INBOX'),
       supabase.from('bank_transactions').select('id', { count: 'exact', head: true }).eq('status', 'NEW'),
-    ]).then(([acc, pending]) => {
-      if (acc.error || pending.error) return setState({ enabled: false, count: 0 });
-      setState({ enabled: (acc.count ?? 0) > 0, count: pending.count ?? 0 });
+      supabase.from('bank_transactions').select('id', { count: 'exact', head: true }),
+    ]).then(([acc, pending, any]) => {
+      if (acc.error || pending.error || any.error) return setState({ enabled: false, count: 0 });
+      // inbox accounts, or rows that came in from an imported statement
+      setState({ enabled: (acc.count ?? 0) > 0 || (any.count ?? 0) > 0, count: pending.count ?? 0 });
     });
   }, [user]);
 
